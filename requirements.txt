@@ -1,0 +1,2 @@
+arcgis==2.4.2
+requests==2.32.5
