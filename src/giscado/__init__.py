@@ -1,7 +1,7 @@
 from .toolbox import ToolboxBase
 from .tool import Tool, ToolContext, ToolAction
 from .layer import ToolboxLayer
-from .definitions import LayerDefinition, RegionDefinition, new_field, SettingDefinition
+from .definitions import LayerDefinition, RegionDefinition, FieldDefinition, SettingDefinition
 from .messaging import MessageHandler
 from .status_codes import (
     TOOLBOX_QUEUE_STATUS_QUEUED,
@@ -18,7 +18,7 @@ __all__ = [
     "ToolboxLayer",
     "LayerDefinition",
     "SettingDefinition",
-    "new_field",
+    "FieldDefinition",
     "RegionDefinition",
     "MessageHandler",
     "TOOLBOX_QUEUE_STATUS_QUEUED",

@@ -22,6 +22,9 @@ from .definitions import (
     LayerDefinition,
     RegionDefinition,
     SettingDefinition,
+    FieldDefinition,
+    GeometryType,
+    SettingValueType,
 )
 
 from .status_codes import (
@@ -57,7 +60,7 @@ class ToolboxBase:
         workspace_feature_layer_url: str,
         input_feature_layer_url: str,
         regions: list[RegionDefinition],
-        global_settings: dict[str, str | bool | int] | None = None,
+        global_settings: dict[str, SettingValueType] | None = None,
         use_datum_transformation_lookup_table: bool = True,
     ) -> None:
 
@@ -162,7 +165,7 @@ class ToolboxBase:
     @staticmethod
     def _verify_settings(
         regions: list[RegionDefinition],
-        global_settings: dict[str, str | bool | int] | None,
+        global_settings: dict[str, SettingValueType] | None,
         required_settings: list[SettingDefinition],
     ) -> None:
 
@@ -180,17 +183,8 @@ class ToolboxBase:
                         f"and region '{region.name}' settings."
                     )
 
-                if setting.field_type == "string":
-                    if not isinstance(value, str):
-                        raise ValueError(f"Global setting '{setting.name}' must be a string.")
-                elif setting.field_type == "integer":
-                    if not isinstance(value, int):
-                        raise ValueError(f"Global setting '{setting.name}' must be an integer.")
-                elif setting.field_type == "boolean":
-                    if not isinstance(value, bool):
-                        raise ValueError(f"Global setting '{setting.name}' must be a boolean.")
-                else:
-                    raise ValueError(f"Unknown setting field type: {setting.field_type}")
+                if not setting.verify_value(value):
+                    raise ValueError(f"Global setting '{setting.name}' has an invalid value: {value}")
 
     @staticmethod
     def _are_tool_codes_unique(tools: list[Tool]) -> bool:

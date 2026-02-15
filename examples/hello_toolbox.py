@@ -4,6 +4,7 @@ from giscado import (
     LayerDefinition,
     RegionDefinition,
     SettingDefinition,
+    FieldDefinition,
     ToolContext,
 )
 
@@ -33,7 +34,10 @@ class HelloToolbox(ToolboxBase):
         LayerDefinition(
             name="Hello",
             description="Hello Layer",
-            geometry_type="esriGeometryPolygon",
+            geometry_type="point",
+            fields=[
+                FieldDefinition(name="greeting", field_type="string"),
+            ],
         ),
     ]
 
