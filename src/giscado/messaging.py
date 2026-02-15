@@ -8,20 +8,20 @@ class MessageHandler:
         self,
         queue_table: FeatureLayer,
         queue_row: Feature,
-        development_area_id: str,
+        workspace_id: str,
     ) -> None:
         self.queue_table = queue_table
         self.queue_row = queue_row
-        self.development_area_id = development_area_id
+        self.workspace_id = workspace_id
 
     def warning(self, message: str) -> None:
-        logging.warning(f"[{self.development_area_id}] {message}")
+        logging.warning(f"[{self.workspace_id}] {message}")
 
     def error(self, message: str) -> None:
-        logging.error(f"[{self.development_area_id}] {message}")
+        logging.error(f"[{self.workspace_id}] {message}")
 
     def info(self, message: str) -> None:
-        logging.info(f"[{self.development_area_id}] {message}")
+        logging.info(f"[{self.workspace_id}] {message}")
 
     def progress(self, message: str) -> None:
 
@@ -32,4 +32,4 @@ class MessageHandler:
         self.queue_row.attributes["message"] = message
         self.queue_table.edit_features(updates=[self.queue_row])
 
-        logging.info(f"[{self.development_area_id}] progress sent: {message}")
+        logging.info(f"[{self.workspace_id}] progress sent: {message}")

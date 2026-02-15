@@ -4,7 +4,7 @@ from arcgis.features import FeatureLayer, Feature
 from ..gis.geodesy import Geodesy
 
 
-class DevelopmentArea:
+class Workspace:
     def __init__(
         self,
         gis: GIS,
@@ -21,19 +21,19 @@ class DevelopmentArea:
         if not feature_layer_url:
             raise ValueError("Feature layer URL is required.")
 
-        self.gis = gis
-        self.geodesy = geodesy
-        self.feature_layer_url = feature_layer_url
+        self._gis = gis
+        self._geodesy = geodesy
+        self._feature_layer_url = feature_layer_url
 
-        self.layer = FeatureLayer(feature_layer_url, gis)
+        self._layer = FeatureLayer(feature_layer_url, gis)
 
-        self.source_epsg_valid, self.source_epsg = self.geodesy.get_layer_epsg(
-            self.layer,
+        self._source_epsg_valid, self._source_epsg = self._geodesy.get_layer_epsg(
+            self._layer,
         )
 
-    def get_development_area(
+    def get_workspace_feature(
         self,
-        development_area_id: str,
+        workspace_id: str,
         required_epsg: int,
     ) -> Feature | None:
 
@@ -41,14 +41,14 @@ class DevelopmentArea:
             logging.error("Required EPSG code must be an integer.")
             return None
 
-        if not self.source_epsg_valid or self.source_epsg is None:
-            logging.error("Development area feature layer does not have a valid EPSG code.")
+        if not self._source_epsg_valid or self._source_epsg is None:
+            logging.error("Workspace feature layer does not have a valid EPSG code.")
             return None
 
-        if self.source_epsg == required_epsg:
+        if self._source_epsg == required_epsg:
 
-            result = self.layer.query(
-                where=f"globalid = '{development_area_id}'",
+            result = self._layer.query(
+                where=f"globalid = '{workspace_id}'",
                 out_fields="name",
                 return_geometry=True,
                 return_centroid=True,
@@ -56,9 +56,9 @@ class DevelopmentArea:
 
         else:
 
-            if self.geodesy.use_geodesy_service_transformations:
-                datum_transformation_epsg = self.geodesy.get_datum_transformation_epsg(
-                    source_epsg=self.source_epsg,
+            if self._geodesy.use_geodesy_service_transformations:
+                datum_transformation_epsg = self._geodesy.get_datum_transformation_epsg(
+                    source_epsg=self._source_epsg,
                     target_epsg=required_epsg,
                 )
 
@@ -72,28 +72,28 @@ class DevelopmentArea:
                 logging.warning("Geodesy service transformations are disabled. Proceeding with default transformation.")
                 datum_transformation_epsg = None
 
-            result = self.layer.query(
-                where=f"globalid = '{development_area_id}'",
+            result = self._layer.query(
+                where=f"globalid = '{workspace_id}'",
                 out_fields="name",
                 return_geometry=True,
                 return_centroid=True,
-                in_sr=self.source_epsg,
+                in_sr=self._source_epsg,
                 out_sr=required_epsg,
                 datum_transformation=datum_transformation_epsg,
             )
 
         if result is None:
-            logging.error("Failed to query development area feature layer.")
+            logging.error("Failed to query workspace feature layer.")
             return None
 
-        development_areas = result.features
+        workspace_features = result.features
 
-        if not development_areas:
-            logging.error(f"No development area found with ID: {development_area_id}")
+        if not workspace_features:
+            logging.error(f"No workspace feature found with ID: {workspace_id}")
             return None
 
-        if len(development_areas) > 1:
-            logging.error(f"Multiple development areas found with ID: {development_area_id}")
+        if len(workspace_features) > 1:
+            logging.error(f"Multiple workspace features found with ID: {workspace_id}")
             return None
 
-        return development_areas[0]
+        return workspace_features[0]

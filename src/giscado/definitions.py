@@ -140,3 +140,22 @@ class RegionDefinition:
         self.name = name
         self.epsg_code = epsg_code
         self.settings = settings or {}
+
+
+class SettingDefinition:
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        field_type: str,
+    ) -> None:
+
+        if not isinstance(name, str) or not name:
+            raise ValueError("Setting name must be a non-empty string.")
+
+        if field_type not in ["string", "integer", "boolean"]:
+            raise ValueError(f"Invalid setting field type: {field_type}")
+
+        self.name = name
+        self.description = description
+        self.field_type = field_type

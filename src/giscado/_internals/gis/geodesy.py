@@ -1,8 +1,4 @@
-from os import getenv
 import logging
-from typing import Any
-import json
-from arcgis.geometry import project, Geometry
 from arcgis.gis import GIS
 from arcgis.features import FeatureLayer
 
@@ -11,229 +7,21 @@ class Geodesy:
 
     _instance = None
 
-    def __init__(self, gis: GIS):
+    def __init__(
+        self,
+        gis: GIS,
+        datum_transformation_lookup_table_url: str,
+        use_datum_transformation_lookup_table: bool = True,
+    ):
         self.gis = gis
 
-        self.datum_transformation_table_url = getenv("TOOLBOX_DATUM_TRANSFORMATION_FEATURE_TABLE_URL")
+        self.use_datum_transformation_lookup_table = use_datum_transformation_lookup_table
+        self.datum_transformation_lookup_table_url = datum_transformation_lookup_table_url
 
-        if not self.datum_transformation_table_url:
-            raise ValueError("Datum transformation feature table URL not set in environment variables.")
+        if self.use_datum_transformation_lookup_table and not self.datum_transformation_lookup_table_url:
+            raise ValueError("Datum transformation feature table URL is required when using datum transformation lookup.")
 
         self.datum_transformation_epsg_cache: dict[tuple[int, int], int] = {}
-
-        use_geodesy_service_transformations_var = getenv("TOOLBOX_USE_GEODESY_SERVICE_TRANSFORMATIONS", "true").lower()
-
-        if use_geodesy_service_transformations_var in ("1", "true", "yes"):
-            self.use_geodesy_service_transformations = True
-        else:
-            self.use_geodesy_service_transformations = False
-
-        # geomery_server_url = getenv("GEOMETRY_SERVER_URL")
-
-        # if not geomery_server_url:
-        #     self.geometry_server_url = self.gis.properties.helperServices.geometry.url
-        # else:
-        #     self.geometry_server_url = geomery_server_url
-
-    # def convert_geometry(
-    #     self,
-    #     geometry: Geometry,
-    #     source_epsg: int,
-    #     target_epsg: int,
-    # ) -> tuple[bool, Geometry | None]:
-
-    #     if source_epsg is None or target_epsg is None:
-    #         logging.error("Source or target EPSG code is None; cannot project geometry.")
-    #         return False, None
-
-    #     success, geometries = self.convert_geometries(
-    #         geometries=[geometry],
-    #         source_epsg=source_epsg,
-    #         target_epsg=target_epsg,
-    #     )
-
-    #     if not success or geometries is None or len(geometries) == 0:
-    #         return False, None
-
-    #     return True, geometries[0]
-
-    # def convert_geometries(
-    #     self,
-    #     geometries: list[Geometry],
-    #     source_epsg: int,
-    #     target_epsg: int,
-    # ) -> tuple[bool, list[Geometry] | None]:
-
-    #     if source_epsg is None or target_epsg is None:
-    #         logging.error("Source or target EPSG code is None; cannot project geometries.")
-    #         return False, None
-
-    #     if source_epsg == target_epsg:
-    #         return True, geometries
-
-    #     success_forward, forward_transformation = self.get_datum_transformation_epsg(
-    #         source_epsg=source_epsg,
-    #         target_epsg=target_epsg,
-    #     )
-
-    #     if success_forward and forward_transformation is not None:
-
-    #         success = success_forward
-    #         transformation = forward_transformation
-    #         transform_forward = True
-
-    #     else:
-
-    #         logging.warning("No forward datum transformation available; attempting backward transformation.")
-
-    #         success_backward, backward_transformation = self.get_datum_transformation_epsg(
-    #             source_epsg=target_epsg,
-    #             target_epsg=source_epsg,
-    #         )
-
-    #         if not success_backward or backward_transformation is None:
-    #             logging.error("No datum transformation available for the given source and target EPSG codes.")
-    #             return False, None
-
-    #         success = success_backward
-    #         transformation = backward_transformation
-    #         transform_forward = False
-
-    #     if not success or transformation is None:
-    #         logging.error("Failed to get datum transformation for geometry projection.")
-    #         return False, None
-
-    #     try:
-
-    #         if self.geometry_server_url != self.gis.properties.helperServices.geometry.url:
-
-    #             logging.info(f"Using explicit GeometryServer URL {self.geometry_server_url} for projection.")
-
-    #             conversion_success, converted_geometries = self._project_via_explicit_geometryserver(
-    #                 gis=self.gis,
-    #                 geometryserver_url=self.geometry_server_url,
-    #                 geometries=geometries,
-    #                 in_sr=source_epsg,
-    #                 out_sr=target_epsg,
-    #                 transformation=transformation,
-    #                 transform_forward=transform_forward,
-    #             )
-    #         else:
-
-    #             logging.info(
-    #                 f"Using default GeometryServer URL ({self.gis.properties.helperServices.geometry.url}) for projection."
-    #             )
-
-    #             conversion_success, converted_geometries = self._project_via_default_geometryserver(
-    #                 gis=self.gis,
-    #                 geometries=geometries,
-    #                 in_sr=source_epsg,
-    #                 out_sr=target_epsg,
-    #                 transformation=transformation,
-    #                 transform_forward=transform_forward,
-    #             )
-
-    #         if not conversion_success or converted_geometries is None:
-    #             logging.error("Geometry projection via GeometryServer failed.")
-    #             return False, None
-    #         else:
-    #             return True, converted_geometries
-
-    #     except Exception as e:
-    #         logging.error(f"Geometry projection failed: {e}")
-    #         return False, None
-
-    # def _project_via_default_geometryserver(
-    #     self,
-    #     gis,
-    #     geometries: list[Geometry],
-    #     in_sr: int,
-    #     out_sr: int,
-    #     transformation: str | None = None,
-    #     transform_forward: bool = True,
-    # ) -> tuple[bool, list[Geometry] | None]:
-
-    #     try:
-    #         projected_geometries = project(
-    #             geometries=geometries,
-    #             in_sr=in_sr,
-    #             out_sr=out_sr,
-    #             transformation=transformation,
-    #             gis=self.gis,
-    #             transform_forward=transform_forward,
-    #         )
-
-    #         return True, projected_geometries
-
-    #     except Exception as e:
-    #         logging.error(f"Geometry projection via helperServices.geometry failed: {e}")
-    #         return False, None
-
-    # def _project_via_explicit_geometryserver(
-    #     self,
-    #     gis,
-    #     geometryserver_url: str,
-    #     geometries: list[Geometry],
-    #     in_sr: int,
-    #     out_sr: int,
-    #     transformation: str | None = None,
-    #     transform_forward: bool = True,
-    # ) -> tuple[bool, list[Geometry] | None]:
-    #     """
-    #     Calls <GeometryServer>/project directly, bypassing helperServices.geometry.
-
-    #     geometryserver_url example:
-    #     https://<your-server>/arcgis/rest/services/Utilities/Geometry/GeometryServer
-    #     """
-
-    #     geometry_json = [geom.asjson for geom in geometries]
-
-    #     geometry_types = {geom.geometry_type for geom in geometries}
-
-    #     if len(geometry_types) != 1:
-    #         logging.error("All geometries must be of the same type for projection.")
-    #         return False, None
-
-    #     geometry_type = geometry_types.pop()
-
-    #     url = geometryserver_url.rstrip("/") + "/project"
-
-    #     params: dict[str, Any] = {
-    #         "f": "json",
-    #         "inSR": in_sr,
-    #         "outSR": out_sr,
-    #         "geometries": json.dumps(
-    #             {
-    #                 "geometryType": geometry_type,
-    #                 "geometries": geometry_json,
-    #             }
-    #         ),
-    #     }
-
-    #     if transformation:
-
-    #         params["transformation"] = transformation
-
-    #         if transform_forward:
-    #             params["transformForward"] = "true"
-    #         else:
-    #             params["transformForward"] = "false"
-
-    #     # Use the GIS connection to POST (handles token/cookies/etc.)
-    #     res = gis._con.post(url, params)
-
-    #     # GeometryServer returns {"geometries": [...]} on success
-    #     if isinstance(res, dict) and "error" in res:
-    #         raise RuntimeError(f"GeometryServer error: {res['error']}")
-
-    #     if not isinstance(res, dict) or "geometries" not in res:
-    #         raise RuntimeError(f"Unexpected response: {res}")
-
-    #     if res is None or "geometries" not in res or not res["geometries"]:
-    #         logging.error("No geometries returned from GeometryServer projection.")
-    #         return False, None
-
-    #     return True, res["geometries"]
 
     def get_epsg(self, spatial_ref) -> tuple[bool, int | None]:
 
@@ -301,7 +89,7 @@ class Geodesy:
     def _query_datum_transformation(self, source_epsg: int, target_epsg: int) -> int | None:
 
         datum_transformation_table = FeatureLayer(
-            self.datum_transformation_table_url,
+            self.datum_transformation_lookup_table_url,
             self.gis,
         )
 

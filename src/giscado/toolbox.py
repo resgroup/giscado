@@ -5,8 +5,8 @@ import re
 from arcgis.gis import GIS
 from arcgis.features import FeatureLayerCollection, FeatureLayer, Feature
 
-from ._internals.development_map.parcel import Parcel
-from ._internals.development_map.development_area import DevelopmentArea
+from ._internals.workspace.input_feature import InputFeatureLayer
+from ._internals.workspace.workspace import Workspace
 from ._internals.gis.geodesy import Geodesy
 from ._internals.gis.helpers import (
     get_gis,
@@ -17,11 +17,11 @@ from ._internals.gis.helpers import (
 from .tool import Tool, ToolContext
 from .layer import ToolboxLayer
 from .messaging import MessageHandler
-from .config import Config
 
 from .definitions import (
     LayerDefinition,
     RegionDefinition,
+    SettingDefinition,
 )
 
 from .status_codes import (
@@ -46,7 +46,29 @@ class ToolboxBase:
     tags: list[str] = []
     share_groups: list[str] = []
 
-    def __init__(self) -> None:
+    settings: list[SettingDefinition] = []
+
+    def __init__(
+        self,
+        arcgis_portal_url: str,
+        arcgis_username: str,
+        arcgis_password: str,
+        datum_transformation_lookup_table_url: str,
+        workspace_feature_layer_url: str,
+        input_feature_layer_url: str,
+        regions: list[RegionDefinition],
+        global_settings: dict[str, str | bool | int] | None = None,
+        use_datum_transformation_lookup_table: bool = True,
+    ) -> None:
+
+        if not arcgis_portal_url:
+            raise ValueError("ARCIS_PORTAL_URL environment variable is required.")
+
+        if not arcgis_username:
+            raise ValueError("ARCIS_USERNAME environment variable is required.")
+
+        if not arcgis_password:
+            raise ValueError("ARCIS_PASSWORD environment variable is required.")
 
         if self.feature_service_name.strip() == "":
             raise ValueError("Toolbox must define a feature_service_name.")
@@ -69,23 +91,43 @@ class ToolboxBase:
         if not self._are_tool_codes_unique(self.tools):
             raise ValueError("Toolbox tool codes must be unique.")
 
-        config = Config.get_instance()
+        if not regions or len(regions) < 1:
+            raise ValueError("Toolbox must define at least one region.")
 
-        self.test_mode = config.test_mode
+        if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
+            raise ValueError("Datum transformation lookup table URL is required when using datum transformation lookup.")
 
-        self._gis = get_gis()
-        self._geodesy = Geodesy(gis=self._gis)
-
-        self.parcel = Parcel(
-            gis=self._gis,
-            geodesy=self._geodesy,
-            feature_layer_url=config.parcel_feature_layer_url,
+        self._gis = get_gis(
+            arcgis_portal_url=arcgis_portal_url,
+            arcgis_username=arcgis_username,
+            arcgis_password=arcgis_password,
         )
 
-        self.development_area = DevelopmentArea(
+        self._geodesy = Geodesy(
+            gis=self._gis,
+            datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+            use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
+        )
+
+        self._verify_settings(
+            regions,
+            global_settings,
+            self.settings,
+        )
+
+        self.regions = regions
+        self.global_settings = global_settings or {}
+
+        self.input_feature_layer = InputFeatureLayer(
             gis=self._gis,
             geodesy=self._geodesy,
-            feature_layer_url=config.development_area_feature_layer_url,
+            feature_layer_url=input_feature_layer_url,
+        )
+
+        self.workspace = Workspace(
+            gis=self._gis,
+            geodesy=self._geodesy,
+            feature_layer_url=workspace_feature_layer_url,
         )
 
         self._regional_toolboxes: dict[str, RegionalToolbox] = {}
@@ -99,28 +141,56 @@ class ToolboxBase:
 
             regional_feature_service_name = self.feature_service_name.replace("<region>", region_name)
 
-            if self.test_mode:
-                regional_feature_service_name = f"TEST_{regional_feature_service_name}"
-
-            regional_settings = {}
-
-            for key, value in region.settings.items():
-                regional_settings[key] = config.get(value) if value is not None else None
+            settings_for_region = self.global_settings.copy()
+            settings_for_region.update(region.settings)
 
             self._regional_toolboxes[region_name] = RegionalToolbox(
                 gis=self._gis,
                 geodesy=self._geodesy,
-                development_area=self.development_area,
-                parcel=self.parcel,
+                workspace=self.workspace,
+                input_feature_layer=self.input_feature_layer,
                 feature_service_name=regional_feature_service_name,
                 feature_service_description=self.feature_service_description,
                 epsg_code=region.epsg_code,
-                settings=regional_settings,
+                settings=settings_for_region,
                 tools=self.tools,
                 output_layer_definitions=self.output_layer_definitions,
                 tags=self.tags,
                 share_groups=self.share_groups,
             )
+
+    @staticmethod
+    def _verify_settings(
+        regions: list[RegionDefinition],
+        global_settings: dict[str, str | bool | int] | None,
+        required_settings: list[SettingDefinition],
+    ) -> None:
+
+        for region in regions:
+
+            for setting in required_settings:
+
+                if global_settings and setting.name in global_settings:
+                    value = global_settings[setting.name]
+                elif setting.name in region.settings:
+                    value = region.settings[setting.name]
+                else:
+                    raise ValueError(
+                        f"Required setting '{setting.name}' is missing from both global settings "
+                        f"and region '{region.name}' settings."
+                    )
+
+                if setting.field_type == "string":
+                    if not isinstance(value, str):
+                        raise ValueError(f"Global setting '{setting.name}' must be a string.")
+                elif setting.field_type == "integer":
+                    if not isinstance(value, int):
+                        raise ValueError(f"Global setting '{setting.name}' must be an integer.")
+                elif setting.field_type == "boolean":
+                    if not isinstance(value, bool):
+                        raise ValueError(f"Global setting '{setting.name}' must be a boolean.")
+                else:
+                    raise ValueError(f"Unknown setting field type: {setting.field_type}")
 
     @staticmethod
     def _are_tool_codes_unique(tools: list[Tool]) -> bool:
@@ -184,12 +254,12 @@ class RegionalToolbox:
         self,
         gis: GIS,
         geodesy: Geodesy,
-        development_area: DevelopmentArea,
-        parcel: Parcel,
+        workspace: Workspace,
+        input_feature_layer: InputFeatureLayer,
         feature_service_name: str,
         feature_service_description: str,
         epsg_code: int,
-        settings: dict[str, str],
+        settings: dict[str, str | bool | int],
         output_layer_definitions: list[LayerDefinition],
         tools: list[Tool],
         tags: list[str],
@@ -198,8 +268,8 @@ class RegionalToolbox:
 
         self.gis = gis
         self.geodesy = geodesy
-        self.development_area = development_area
-        self.parcel = parcel
+        self.workspace = workspace
+        self.input_feature_layer = input_feature_layer
 
         self.feature_service_name = feature_service_name
         self.feature_service_description = feature_service_description
@@ -275,16 +345,16 @@ class RegionalToolbox:
             (
                 inputs_valid,
                 validation_message,
-                development_area_id,
-                parcel_ids,
+                workspace_id,
+                input_feature_ids,
             ) = self._prepare_inputs(
                 tool,
                 row,
             )
 
-            logging.info(f"Input preparation complete: development_area_id={development_area_id}, parcel_ids={parcel_ids}")
+            logging.info(f"Input preparation complete: workspace_id={workspace_id}, input_feature_ids={input_feature_ids}")
 
-            if not inputs_valid or development_area_id is None:
+            if not inputs_valid or workspace_id is None:
                 logging.error(f"Queue Item {object_id}: Invalid inputs for queue item: {validation_message}. Skipping.")
                 self._fail(row)
                 continue
@@ -297,51 +367,56 @@ class RegionalToolbox:
             message_handler = MessageHandler(
                 queue_table=self.queue_table,
                 queue_row=row,
-                development_area_id=development_area_id,
+                workspace_id=workspace_id,
             )
 
             logging.info("Retrieving development area...")
-            development_area = self.development_area.get_development_area(
-                development_area_id=development_area_id,
+            workspace_feature = self.workspace.get_workspace_feature(
+                workspace_id=workspace_id,
                 required_epsg=self.epsg_code,
             )
+
             logging.info("Development area retrieval complete.")
 
-            if development_area is None:
-                logging.error(f"Failed to retrieve development area for ID {development_area_id}.")
+            if workspace_feature is None:
+                logging.error(f"Failed to retrieve workspace feature for ID {workspace_id}.")
                 self._fail(row)
                 continue
 
-            if tool.parcel_input_type in ("MultiParcel", "SingleParcel"):
-                parcels = self.parcel.get_parcels(
-                    development_area_id=development_area_id,
-                    parcel_ids=parcel_ids,
+            if tool.feature_input_type in ("Multi", "Single"):
+                input_features = self.input_feature_layer.get_features(
+                    workspace_id=workspace_id,
+                    global_ids=input_feature_ids,
                     required_epsg=self.epsg_code,
                 )
 
-                if parcels is None:
-                    logging.error(f"Failed to retrieve parcels for development area {development_area_id}.")
+                if input_features is None:
+                    logging.error(f"Failed to retrieve input features for workspace {workspace_id}.")
                     self._fail(row)
                     continue
 
-                if len(parcels) < 1:
+                if len(input_features) < 1:
                     logging.warning(
-                        f"No parcels found for development area {development_area_id}. Skipping buildable area creation."
+                        f"No input features found for workspace {workspace_id} for input type {tool.feature_input_type}."
                     )
                     self._fail(row)
                     continue
 
+            elif tool.feature_input_type == "None":
+                input_features = None
             else:
-                parcels = None
+                logging.error(f"Unknown tool feature input type: {tool.feature_input_type}.")
+                self._fail(row)
+                continue
 
             try:
                 success = tool(
                     ToolContext(
                         gis=self.gis,
-                        development_area_id=development_area_id,
+                        workspace_id=workspace_id,
                         epsg=self.epsg_code,
-                        development_area=development_area,
-                        parcels=parcels,
+                        workspace_feature=workspace_feature,
+                        input_features=input_features,
                         output_layers=self._output_layers,
                         settings=self.settings,
                         message_handler=message_handler,
@@ -450,7 +525,7 @@ class RegionalToolbox:
             "attributes": {
                 "tool_code": tool_code,
                 "development_area_id": development_area_id,
-                "parcel_ids": self._parcel_guids_to_json(parcel_ids),
+                "input_feature_ids": self._feature_guids_to_json(parcel_ids),
                 "status_code": TOOLBOX_QUEUE_STATUS_QUEUED,
             }
         }
@@ -467,60 +542,60 @@ class RegionalToolbox:
         list[str] | None,
     ]:
 
-        development_area_id = self._get_feature_str_attribute(
+        workspace_id = self._get_feature_str_attribute(
             queue_row,
-            "development_area_id",
+            "workspace_id",
         )
 
-        if development_area_id is None:
-            return False, "Development Area ID is required.", None, None
+        if workspace_id is None:
+            return False, "Workspace ID is required.", None, None
 
-        parcel_ids = self._parcel_guids_from_json(
+        input_feature_ids = self._feature_guids_from_json(
             self._get_feature_str_attribute(
                 queue_row,
-                "parcel_ids",
+                "input_feature_ids",
             ),
         )
 
-        parcel_input_valid, parcel_input_message = self._parcel_input_valid(
-            tool.parcel_input_type,
-            parcel_ids,
+        feature_input_valid, feature_input_message = self._feature_input_valid(
+            tool.feature_input_type,
+            input_feature_ids,
         )
 
-        if not parcel_input_valid:
-            return False, parcel_input_message, None, None
+        if not feature_input_valid:
+            return False, feature_input_message, None, None
 
-        return True, "", development_area_id, parcel_ids
+        return True, "", workspace_id, input_feature_ids
 
-    def _parcel_input_valid(self, parcel_input_type: str, parcel_ids: list[str] | None) -> tuple[bool, str]:
+    def _feature_input_valid(self, feature_input_type: str, input_feature_ids: list[str] | None) -> tuple[bool, str]:
 
-        if parcel_input_type == "MultiParcel":
-            if parcel_ids is not None and len(parcel_ids) >= 1:
+        if feature_input_type == "MultiFeature":
+            if input_feature_ids is not None and len(input_feature_ids) >= 1:
                 return True, ""
             else:
-                return False, "At least one Parcel ID is required for multi-parcel tools."
-        elif parcel_input_type == "SingleParcel":
-            if parcel_ids is not None and len(parcel_ids) == 1:
+                return False, "At least one input feature ID is required for multi-feature tools."
+        elif feature_input_type == "SingleFeature":
+            if input_feature_ids is not None and len(input_feature_ids) == 1:
                 return True, ""
             else:
-                return False, "Exactly one Parcel ID is required for single-parcel tools."
-        elif parcel_input_type == "None":
+                return False, "Exactly one input feature ID is required for single-feature tools."
+        elif feature_input_type == "None":
             return True, ""
         else:
-            return False, f"Unknown tool input type: {parcel_input_type}"
+            return False, f"Unknown tool input type: {feature_input_type}"
 
-    def _parcel_guids_to_json(self, guid_list: list[str] | None) -> str | None:
+    def _feature_guids_to_json(self, guid_list: list[str] | None) -> str | None:
         if guid_list is None:
             return None
         return json.dumps(guid_list)
 
-    def _parcel_guids_from_json(self, guid_json: str | None) -> list[str] | None:
+    def _feature_guids_from_json(self, guid_json: str | None) -> list[str] | None:
         if guid_json is None:
             return None
 
         data = json.loads(guid_json)
         if not isinstance(data, list):
-            raise ValueError("Invalid parcel IDs JSON list format.")
+            raise ValueError("Invalid input feature IDs JSON list format.")
         return data
 
     def _fail(self, row) -> None:
@@ -568,7 +643,7 @@ class RegionalToolbox:
                 "attributes": {
                     "tool_code": tool.code,
                     "tool_name": tool.name,
-                    "parcel_input_type": tool.parcel_input_type,
+                    "feature_input_type": tool.feature_input_type,
                 }
             }
 
@@ -647,15 +722,15 @@ class RegionalToolbox:
                             "nullable": False,
                         },
                         {
-                            "name": "development_area_id",
+                            "name": "workspace_id",
                             "type": "esriFieldTypeGUID",
-                            "alias": "development_area_id",
+                            "alias": "workspace_id",
                             "nullable": False,
                         },
                         {
-                            "name": "parcel_ids",
+                            "name": "input_feature_ids",
                             "type": "esriFieldTypeString",
-                            "alias": "parcel_ids",
+                            "alias": "input_feature_ids",
                             "length": 2048,
                             "nullable": True,
                         },

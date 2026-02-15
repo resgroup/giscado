@@ -1,27 +1,26 @@
-from os import getenv
 import logging
 from typing import Any
 from arcgis.gis import GIS
 from arcgis.features import FeatureLayer, Feature
 
 
-def get_gis():
+def get_gis(
+    arcgis_portal_url: str,
+    arcgis_username: str,
+    arcgis_password: str,
+) -> GIS:
 
-    portal_url = getenv("TOOLBOX_ARCGIS_PORTAL_URL")
-    username = getenv("TOOLBOX_ARCGIS_USERNAME")
-    password = getenv("TOOLBOX_ARCGIS_PASSWORD")
-
-    if not portal_url or not username or not password:
+    if not arcgis_portal_url or not arcgis_username or not arcgis_password:
         raise ValueError("ArcGIS portal URL, username, or password not set in environment variables.")
 
     gis = GIS(
-        portal_url,
-        username,
-        password,
+        arcgis_portal_url,
+        arcgis_username,
+        arcgis_password,
         verify_cert=True,
     )
 
-    logging.info(f"Connected to ArcGIS portal: {portal_url} as user: {username}")
+    logging.info(f"Connected to ArcGIS portal: {arcgis_portal_url} as user: {arcgis_username}")
 
     return gis
 
