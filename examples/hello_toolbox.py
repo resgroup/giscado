@@ -1,6 +1,3 @@
-import logging
-import sys
-
 from giscado import (
     ToolboxBase,
     Tool,
@@ -9,22 +6,6 @@ from giscado import (
     SettingDefinition,
     ToolContext,
 )
-
-
-def setup_logging():
-
-    root = logging.getLogger()
-    root.setLevel(logging.INFO)
-
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setLevel(logging.INFO)
-
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s"),
-    )
-
-    root.handlers.clear()
-    root.addHandler(handler)
 
 
 def hello_action(context: ToolContext) -> bool:
@@ -69,7 +50,24 @@ if __name__ == "__main__":
 
     from os import getenv
     from dotenv import load_dotenv
+    import logging
+    import sys
 
+    # set up logging
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(logging.INFO)
+
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s"),
+    )
+
+    root.handlers.clear()
+    root.addHandler(handler)
+
+    # get required environment variables
     load_dotenv()
 
     arcgis_portal_url = getenv("ARCGIS_PORTAL_URL")
