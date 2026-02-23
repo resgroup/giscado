@@ -28,18 +28,30 @@ def hello_action(context: ToolContext) -> bool:
 
     for feature in context.input_features:
 
-        output_feature = feature.clone_without_attributes()
+        if feature.centroid is None:
+            context.error("Feature centroid is None.")
+            all_success = False
+            continue
 
-        output_feature["workspace_id"] = context.workspace_id
+        output_feature = output_layer.new_point(
+            x=feature.centroid.x,
+            y=feature.centroid.y,
+        )
+
+        if output_feature is None:
+            context.error("Failed to create output feature.")
+            all_success = False
+            continue
+
         output_feature["greeting"] = "Hello from GIScado!"
 
-        all_success = output_layer.add_feature(output_feature)
+        success = output_layer.add_feature(output_feature)
 
-    if not all_success:
-        context.error("Failed to add one or more features to the output layer.")
-        return False
+        if not success:
+            all_success = False
+            context.error("Failed to add feature to output layer.")
 
-    return True
+    return all_success
 
 
 class HelloToolbox(ToolboxBase):

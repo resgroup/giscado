@@ -298,6 +298,23 @@ class ToolboxRow:
         return self._data
 
 
+class ToolboxFeatureCentroid:
+    def __init__(
+        self,
+        x: float,
+        y: float,
+    ) -> None:
+
+        if not isinstance(x, (int, float)):
+            raise ValueError("Centroid x coordinate must be a number.")
+
+        if not isinstance(y, (int, float)):
+            raise ValueError("Centroid y coordinate must be a number.")
+
+        self.x = float(x)
+        self.y = float(y)
+
+
 class ToolboxFeature:
 
     def __init__(
@@ -324,6 +341,16 @@ class ToolboxFeature:
 
         self._attributes = attributes
         self._geometry = geometry
+
+        centroid_dict = attributes.get("centroid", None)
+
+        self.centroid: ToolboxFeatureCentroid | None = None
+
+        if centroid_dict is not None and isinstance(centroid_dict, dict) and "x" in centroid_dict and "y" in centroid_dict:
+            self.centroid = ToolboxFeatureCentroid(
+                x=centroid_dict["x"],
+                y=centroid_dict["y"],
+            )
 
         self.geometry_definition = GeometryDefinition.infer(geometry)
 
@@ -570,7 +597,7 @@ class ToolboxLayer:
                 out_sr=str(required_epsg),  # ESRI type hint is wrong, it should accept int or str
                 datum_transformation=datum_transformation_epsg,
                 return_geometry=return_geometry,
-                result_centroid=return_centroid,
+                return_centroid=return_centroid,
             )
 
         if result is None:
@@ -607,44 +634,6 @@ class ToolboxLayer:
             return None
 
         return features[0]
-
-    def new_point(
-        self,
-        x: float,
-        y: float,
-    ) -> ToolboxFeature | None:
-
-        if self.read_only:
-            logging.error("Cannot create new point on read-only layer.")
-            return None
-
-        if self.geometry_definition.geometry_type != "point":
-            logging.error("Layer geometry type is not point.")
-            return None
-
-        if self.epsg is None:
-            logging.error("Layer has no EPSG defined.")
-            return None
-
-        if not isinstance(x, float):
-            logging.error("x must be a float.")
-            return None
-
-        if not isinstance(y, float):
-            logging.error("y must be a float.")
-            return None
-
-        feature = Point(
-            {
-                "x": x,
-                "y": y,
-                "spatialReference": {
-                    "wkid": self.epsg,
-                },
-            }
-        )
-
-        return ToolboxFeature(feature)
 
     def add_feature(
         self,

@@ -370,6 +370,8 @@ class ToolboxBase:
                 input_features = input_layer.get_features(
                     where=input_layer_where,
                     required_epsg=self.epsg_code,
+                    return_centroid=True,
+                    return_geometry=True,
                 )
 
                 if input_features is None:
