@@ -8,6 +8,16 @@ from .definitions import (
     GeometryDefinition,
 )
 
+from .gis import (
+    ToolboxFeatureService,
+    ToolboxRow,
+    ToolboxFeatureCentroid,
+    ToolboxFeature,
+    ToolboxTable,
+    ToolboxLayer,
+    ToolboxGIS,
+)
+
 from .messaging import MessageHandler
 
 from .status_codes import (
@@ -27,7 +37,13 @@ __all__ = [
     "SettingDefinition",
     "FieldDefinition",
     "GeometryDefinition",
-    "MessageHandler",
+    "ToolboxFeatureService",
+    "ToolboxRow",
+    "ToolboxFeatureCentroid",
+    "ToolboxFeature",
+    "ToolboxTable",
+    "ToolboxLayer",
+    "ToolboxGIS",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",
     "TOOLBOX_QUEUE_STATUS_COMPLETED",

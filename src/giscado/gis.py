@@ -6,7 +6,6 @@ from typing import Any
 
 from arcgis.gis import GIS, Item
 from arcgis.features import FeatureLayer, FeatureLayerCollection, Table
-from arcgis.geometry import Geometry, Polygon, Point, Polyline
 
 from .definitions import GeometryDefinition
 
@@ -78,7 +77,7 @@ def get_feature_delete_count(result) -> int:
     return len((result or {}).get("deleteResults", []))
 
 
-def update_feature(
+def _update_feature(
     layer: FeatureLayer,
     feature: dict[str, Any],
 ) -> bool:
@@ -670,7 +669,7 @@ class ToolboxLayer:
             logging.error("Feature cannot be None.")
             return False
 
-        return update_feature(
+        return _update_feature(
             layer=self._feature_layer,
             feature=feature.to_dict(),
         )
