@@ -18,7 +18,7 @@ from .gis import (
     ToolboxGIS,
 )
 
-from .messaging import MessageHandler
+from .output import OutputLayer
 
 from .status_codes import (
     TOOLBOX_QUEUE_STATUS_QUEUED,
@@ -44,6 +44,7 @@ __all__ = [
     "ToolboxTable",
     "ToolboxLayer",
     "ToolboxGIS",
+    "OutputLayer",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",
     "TOOLBOX_QUEUE_STATUS_COMPLETED",
