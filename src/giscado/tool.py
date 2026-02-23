@@ -1,44 +1,57 @@
 from typing import Literal, Callable, get_args
 import inspect
 
-from arcgis.gis import GIS
-from arcgis.features import Feature
-
-from .layer import ToolboxLayer
+from .gis import ToolboxGIS, ToolboxFeature
+from .output import OutputLayer
 from .messaging import MessageHandler
+from .definitions import SettingValueType
 
 
 class ToolContext:
 
     def __init__(
         self,
-        gis: GIS,
+        gis: ToolboxGIS,
         workspace_id: str,
         epsg: int,
-        workspace_feature: Feature,
-        input_features: list[Feature] | None,
-        output_layers: dict[str, ToolboxLayer],
-        settings: dict[str, str | bool | int],
+        workspace_feature: ToolboxFeature,
+        input_features: list[ToolboxFeature] | None,
+        output_layers: dict[str, OutputLayer],
+        settings: dict[str, SettingValueType],
         message_handler: MessageHandler,
     ) -> None:
 
         self._gis = gis
         self._output_layers = output_layers
+        self._message_handler = message_handler
+        self._settings = settings
 
         self.workspace_id = workspace_id
         self.epsg = epsg
         self.workspace_feature = workspace_feature
         self.input_features = input_features
-        self.settings = settings
-        self.message = message_handler
 
-        self.input_features_defined: bool = input_features is not None and len(input_features) > 0
+    def get_setting(self, name: str) -> SettingValueType | None:
+        return self._settings.get(name, None)
 
-    def get_output_layer(self, layer_name: str) -> ToolboxLayer | None:
+    def get_output_layer(self, layer_name: str) -> OutputLayer | None:
         return self._output_layers.get(layer_name, None)
 
+    def info(self, message: str) -> None:
+        self._message_handler.info(message)
 
-FeatureInputType = Literal["Multi", "Single", "None"]
+    def warning(self, message: str) -> None:
+        self._message_handler.warning(message)
+
+    def error(self, message: str) -> None:
+        self._message_handler.error(message)
+
+    def progress(self, message: str) -> None:
+        self._message_handler.progress(message)
+
+
+FeatureInputType = Literal["multi", "single", "none"]
+
 ToolAction = Callable[[ToolContext], bool]
 
 
@@ -69,16 +82,13 @@ def _no_action(context: ToolContext) -> bool:
 
 class Tool:
 
-    name: str = ""
-    code: str = ""
-    feature_input_type: FeatureInputType = "None"
-    action: ToolAction = _no_action
-
     def __init__(
         self,
         name: str,
         code: str,
-        feature_input_type: FeatureInputType = "None",
+        input_layer_key: str | None = None,
+        input_layer_globalid_field_name: str = "globalid",
+        feature_input_type: FeatureInputType = "none",
         action: ToolAction = _no_action,
     ) -> None:
 
@@ -94,8 +104,18 @@ class Tool:
         if not _is_valid_action(action):
             raise ValueError("action must be a callable that accepts a single ToolContext argument.")
 
+        if feature_input_type in ("multi", "single"):
+
+            if not input_layer_key:
+                raise ValueError("input_layer_key is required when feature_input_type is 'multi' or 'single'.")
+
+            if not input_layer_globalid_field_name:
+                raise ValueError("input_layer_globalid_field_name is required when feature_input_type is 'multi' or 'single'.")
+
         self.name = name
         self.code = code
+        self.input_layer_key = input_layer_key
+        self.input_layer_globalid_field_name = input_layer_globalid_field_name
         self.feature_input_type = feature_input_type
         self.action = action
 

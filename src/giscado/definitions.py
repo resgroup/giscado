@@ -23,9 +23,9 @@ _STANDARD_FIELDS = [
         "alias": "objectid",
     },
     {
-        "name": "development_area_id",
+        "name": "workspace_id",
         "type": "esriFieldTypeGUID",
-        "alias": "development_area_id",
+        "alias": "workspace_id",
     },
 ]
 
@@ -57,6 +57,69 @@ def _validate_field_name(name: str) -> None:
 
     if name in [std_field["name"] for std_field in _STANDARD_FIELDS]:
         raise ValueError(f"Field name '{name}' conflicts with standard field names.")
+
+
+class GeometryDefinition:
+    def __init__(
+        self,
+        geometry_type: GeometryType,
+    ) -> None:
+
+        if geometry_type not in ["point", "polyline", "polygon"]:
+            raise ValueError(f"Invalid geometry type: {geometry_type}")
+
+        self.geometry_type: GeometryType = geometry_type
+
+    def __str__(self) -> str:
+        return self.geometry_type
+
+    def __eq__(self, other: object) -> bool:
+
+        if not isinstance(other, GeometryDefinition):
+            return False
+
+        return self.geometry_type == other.geometry_type
+
+    @classmethod
+    def infer(cls, geometry: dict) -> "GeometryDefinition":
+
+        if "rings" in geometry:
+            return cls("polygon")
+
+        if "paths" in geometry:
+            return cls("polyline")
+
+        if "x" in geometry and "y" in geometry:
+            return cls("point")
+
+        raise ValueError("Unable to infer geometry type from geometry dict.")
+
+    def to_esri_type(self) -> str:
+
+        mapping = {
+            "point": "esriGeometryPoint",
+            "polyline": "esriGeometryPolyline",
+            "polygon": "esriGeometryPolygon",
+        }
+
+        if self.geometry_type not in mapping:
+            raise ValueError(f"Invalid geometry type: {self.geometry_type}")
+
+        return mapping[self.geometry_type]
+
+    @staticmethod
+    def from_esri_type(esri_type: str) -> "GeometryDefinition":
+
+        mapping: dict[str, GeometryType] = {
+            "esriGeometryPoint": "point",
+            "esriGeometryPolyline": "polyline",
+            "esriGeometryPolygon": "polygon",
+        }
+
+        if esri_type not in mapping:
+            raise ValueError(f"Invalid ESRI geometry type: {esri_type}")
+
+        return GeometryDefinition(mapping[esri_type])
 
 
 class FieldDefinition:
@@ -104,7 +167,7 @@ class FieldDefinition:
 
         self.nullable = nullable
 
-    def to_esri_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
 
         field_dict: dict[str, Any] = {
             "name": self.name,
@@ -138,13 +201,27 @@ class FieldDefinition:
         return mapping[field_type]
 
 
-class LayerDefinition:
+class InputLayerDefinition:
+    def __init__(
+        self,
+        key: str,
+        geometry: GeometryDefinition,
+    ) -> None:
+
+        if not key:
+            raise ValueError("Input layer key cannot be empty.")
+
+        self.key = key
+        self.geometry = geometry
+
+
+class OutputLayerDefinition:
 
     def __init__(
         self,
         name: str,
         description: str,
-        geometry_type: GeometryType,
+        geometry: GeometryDefinition,
         fields: list[FieldDefinition] = [],
     ) -> None:
 
@@ -156,13 +233,9 @@ class LayerDefinition:
         self._validate_fields(fields)
 
         self.fields = fields
-
-        if geometry_type not in ["point", "polyline", "polygon"]:
-            raise ValueError(f"Invalid geometry type: {geometry_type}")
-
+        self.geometry = geometry
         self.name = name
         self.description = description
-        self.geometry_type: GeometryType = geometry_type
 
     def _validate_fields(self, fields: list[FieldDefinition]) -> None:
 
@@ -175,51 +248,20 @@ class LayerDefinition:
         if len(field_names) != len(set(field_names)):
             raise ValueError("Field names must be unique within a layer.")
 
-    def to_esri_dict(self, id: int) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
 
-        if id < 0:
-            raise ValueError("Layer ID must be a non-negative integer.")
-
-        fields = _STANDARD_FIELDS + [field.to_esri_dict() for field in self.fields]
+        fields = _STANDARD_FIELDS + [field.to_dict() for field in self.fields]
 
         definition = {
-            "id": id,
             "name": self.name,
             "description": self.description,
             "type": "Feature Layer",
-            "geometryType": self._to_esri_geometry_type(self.geometry_type),
+            "geometryType": self.geometry.to_esri_type(),
             "fields": fields,
             "objectIdField": "objectid",
         }
 
         return definition
-
-    def _to_esri_geometry_type(self, geometry_type: GeometryType) -> str:
-
-        mapping = {
-            "point": "esriGeometryPoint",
-            "polyline": "esriGeometryPolyline",
-            "polygon": "esriGeometryPolygon",
-        }
-
-        if geometry_type not in mapping:
-            raise ValueError(f"Invalid geometry type: {geometry_type}")
-
-        return mapping[geometry_type]
-
-
-class RegionDefinition:
-    def __init__(self, name: str, epsg_code: int, settings: dict[str, SettingValueType] | None = None) -> None:
-
-        if not isinstance(name, str) or not name:
-            raise ValueError("Region name must be a non-empty string.")
-
-        if not isinstance(epsg_code, int) or epsg_code <= 0:
-            raise ValueError("EPSG code must be a positive integer.")
-
-        self.name = name
-        self.epsg_code = epsg_code
-        self.settings: dict[str, SettingValueType] = settings or {}
 
 
 class SettingDefinition:

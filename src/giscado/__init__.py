@@ -1,8 +1,15 @@
 from .toolbox import ToolboxBase
 from .tool import Tool, ToolContext, ToolAction
-from .layer import ToolboxLayer
-from .definitions import LayerDefinition, RegionDefinition, FieldDefinition, SettingDefinition
+from .definitions import (
+    InputLayerDefinition,
+    OutputLayerDefinition,
+    FieldDefinition,
+    SettingDefinition,
+    GeometryDefinition,
+)
+
 from .messaging import MessageHandler
+
 from .status_codes import (
     TOOLBOX_QUEUE_STATUS_QUEUED,
     TOOLBOX_QUEUE_STATUS_PROCESSING,
@@ -15,11 +22,11 @@ __all__ = [
     "Tool",
     "ToolAction",
     "ToolContext",
-    "ToolboxLayer",
-    "LayerDefinition",
+    "InputLayerDefinition",
+    "OutputLayerDefinition",
     "SettingDefinition",
     "FieldDefinition",
-    "RegionDefinition",
+    "GeometryDefinition",
     "MessageHandler",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",

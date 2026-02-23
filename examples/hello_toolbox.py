@@ -1,47 +1,81 @@
 from giscado import (
     ToolboxBase,
     Tool,
-    LayerDefinition,
-    RegionDefinition,
+    InputLayerDefinition,
+    OutputLayerDefinition,
     SettingDefinition,
     FieldDefinition,
     ToolContext,
+    GeometryDefinition,
 )
 
 
 def hello_action(context: ToolContext) -> bool:
 
-    context.message.info("Hello from the Hello Tool!")
+    context.info("Hello from the Hello Tool!")
+
+    if not context.input_features:
+        context.error("No input features provided.")
+        return False
+
+    output_layer = context.get_output_layer("hello_output")
+
+    if output_layer is None:
+        context.error("Output layer 'hello_output' not found.")
+        return False
+
+    all_success = True
+
+    for feature in context.input_features:
+
+        output_feature = feature.clone_without_attributes()
+
+        output_feature["workspace_id"] = context.workspace_id
+        output_feature["greeting"] = "Hello from GIScado!"
+
+        all_success = output_layer.add_feature(output_feature)
+
+    if not all_success:
+        context.error("Failed to add one or more features to the output layer.")
+        return False
 
     return True
 
 
 class HelloToolbox(ToolboxBase):
 
-    feature_service_name = "hello_toolbox_<region>"
     feature_service_description = "Hello Toolbox"
+    workspace_global_id_field_name = "globalid"
 
     tools = [
         Tool(
             name="Hello Tool",
             code="hello",
             action=hello_action,
-            feature_input_type="None",
+            feature_input_type="single",
+            input_layer_key="hello_input",
         ),
     ]
 
     output_layer_definitions = [
-        LayerDefinition(
-            name="Hello",
-            description="Hello Layer",
-            geometry_type="point",
+        OutputLayerDefinition(
+            name="hello_output",
+            description="Hello Output Layer",
+            geometry=GeometryDefinition(geometry_type="point"),
             fields=[
                 FieldDefinition(name="greeting", field_type="string"),
             ],
         ),
     ]
 
-    settings = [
+    input_layer_definitions = [
+        InputLayerDefinition(
+            key="hello_input",
+            geometry=GeometryDefinition(geometry_type="polygon"),
+        ),
+    ]
+
+    required_settings = [
         SettingDefinition(
             name="dummy_source_data_feature_layer_url",
             description="URL for source data",
@@ -87,14 +121,14 @@ if __name__ == "__main__":
     if not arcgis_password:
         raise ValueError("ARCIS_PASSWORD environment variable is required.")
 
-    workspace_feature_layer_url = getenv("WORKSPACE_FEATURE_LAYER_URL")
-    input_feature_layer_url = getenv("INPUT_FEATURE_LAYER_URL")
+    workspace_layer_url = getenv("WORKSPACE_LAYER_URL")
+    input_layer_url = getenv("INPUT_LAYER_URL")
 
-    if not workspace_feature_layer_url:
-        raise ValueError("WORKSPACE_FEATURE_LAYER_URL environment variable is required.")
+    if not workspace_layer_url:
+        raise ValueError("WORKSPACE_LAYER_URL environment variable is required.")
 
-    if not input_feature_layer_url:
-        raise ValueError("INPUT_FEATURE_LAYER_URL environment variable is required.")
+    if not input_layer_url:
+        raise ValueError("INPUT_LAYER_URL environment variable is required.")
 
     datum_transformation_lookup_table_url = getenv("DATUM_TRANSFORMATION_LOOKUP_TABLE_URL")
 
@@ -102,24 +136,39 @@ if __name__ == "__main__":
         raise ValueError("DATUM_TRANSFORMATION_LOOKUP_TABLE_URL environment variable is required.")
 
     regions = [
-        RegionDefinition(
-            name="gb",
-            epsg_code=27700,
-            settings={
+        {
+            "feature_service_name": "hello_toolbox_gb",
+            "epsg_code": 27700,
+            "settings": {
                 "dummy_source_data_feature_layer_url": "http://www.google.com",
             },
-        ),
+        },
     ]
 
-    toolbox = HelloToolbox(
-        arcgis_portal_url=arcgis_portal_url,
-        arcgis_username=arcgis_username,
-        arcgis_password=arcgis_password,
-        datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
-        workspace_feature_layer_url=workspace_feature_layer_url,
-        input_feature_layer_url=input_feature_layer_url,
-        regions=regions,
-    )
+    for region in regions:
 
-    toolbox.set_up()
-    toolbox.process_queue()
+        toolbox = HelloToolbox(
+            arcgis_portal_url=arcgis_portal_url,
+            arcgis_username=arcgis_username,
+            arcgis_password=arcgis_password,
+            feature_service_name=region["feature_service_name"],
+            epsg_code=region["epsg_code"],
+            settings=region["settings"],
+            datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+            workspace_layer_url=workspace_layer_url,
+            input_layer_urls={
+                "hello_input": input_layer_url,
+            },
+        )
+
+        toolbox.set_up()
+
+        toolbox.add_queue_item(
+            tool_code="hello",
+            workspace_id="{430CDFE1-5841-4ED4-A89A-688E4547C118}",
+            input_feature_ids=[
+                "{D45CD7C3-3509-410D-9C64-EB520C0C5774}",
+            ],
+        )
+
+        toolbox.process_queue()
