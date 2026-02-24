@@ -72,11 +72,6 @@ def _format_error(error) -> str:
         return str(error)
 
 
-def get_feature_delete_count(result) -> int:
-
-    return len((result or {}).get("deleteResults", []))
-
-
 def _update_feature(
     layer: FeatureLayer,
     feature: dict[str, Any],
@@ -319,6 +314,7 @@ class ToolboxFeature:
     def __init__(
         self,
         data: dict[str, Any],
+        read_only: bool,
     ) -> None:
 
         geometry = data.get("geometry", None)
@@ -338,6 +334,8 @@ class ToolboxFeature:
 
         self.epsg = geometry["spatialReference"]["wkid"]
 
+        self._read_only = read_only
+
         self._attributes = attributes
         self._geometry = geometry
 
@@ -353,13 +351,18 @@ class ToolboxFeature:
 
         self.geometry_definition = GeometryDefinition.infer(geometry)
 
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
     def clone_with_attributes(self) -> "ToolboxFeature":
 
         return ToolboxFeature(
             data={
                 "geometry": deepcopy(self._geometry),
                 "attributes": deepcopy(self._attributes),
-            }
+            },
+            read_only=False,
         )
 
     def clone_without_attributes(self) -> "ToolboxFeature":
@@ -368,14 +371,15 @@ class ToolboxFeature:
             data={
                 "geometry": deepcopy(self._geometry),
                 "attributes": {},
-            }
+            },
+            read_only=False,
         )
 
     @classmethod
     def from_component_dicts(
         cls,
         geometry: dict[str, Any],
-        attributes: dict[str, Any],
+        attributes: dict[str, Any] = {},
     ) -> "ToolboxFeature":
 
         data = {
@@ -383,7 +387,22 @@ class ToolboxFeature:
             "attributes": attributes,
         }
 
-        return cls(data)
+        return cls(
+            data=data,
+            read_only=False,
+        )
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        read_only: bool = False,
+    ) -> "ToolboxFeature":
+
+        return cls(
+            data=data,
+            read_only=read_only,
+        )
 
     def to_dict(self) -> dict[str, Any]:
 
@@ -399,6 +418,9 @@ class ToolboxFeature:
         return self._attributes[key]
 
     def __setitem__(self, key, value):
+
+        if self.read_only:
+            raise ValueError("Cannot set attribute on read-only feature.")
 
         if not ToolboxGIS.verify_attribute_value(value):
             raise ValueError(f"Attribute value {value} is invalid.")
@@ -534,7 +556,11 @@ class ToolboxLayer:
             self._feature_layer,
         )
 
-        self.read_only = read_only
+        self._read_only = read_only
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
 
     def delete_features(self, where: str) -> bool:
 
@@ -565,6 +591,7 @@ class ToolboxLayer:
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
+        read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
         if required_epsg is not None and not isinstance(required_epsg, int):
@@ -603,7 +630,7 @@ class ToolboxLayer:
             logging.error("Failed to query layer.")
             return None
 
-        return [ToolboxFeature(feature.as_dict) for feature in result.features]
+        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
 
     def get_single_feature(
         self,
@@ -612,6 +639,7 @@ class ToolboxLayer:
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
+        read_only: bool = True,
     ) -> ToolboxFeature | None:
 
         logging.info(f"Querying for single feature from layer {self._feature_layer.url} with where clause: {where}")
@@ -622,6 +650,7 @@ class ToolboxLayer:
             where=where,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
+            read_only=read_only,
         )
 
         if not features or len(features) == 0:

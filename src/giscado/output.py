@@ -11,6 +11,7 @@ class OutputLayer:
     def __init__(
         self,
         workspace_id: str,
+        workspace_epsg: int,
         gis: ToolboxGIS,
         layer: ToolboxLayer,
         message_handler: MessageHandler,
@@ -34,12 +35,62 @@ class OutputLayer:
         if not workspace_id:
             raise ValueError("workspace_id cannot be empty.")
 
+        if not isinstance(workspace_id, str):
+            raise ValueError("workspace_id must be a string.")
+
+        if workspace_epsg is None:
+            raise ValueError("workspace_epsg cannot be None.")
+
+        if not isinstance(workspace_epsg, int):
+            raise ValueError("workspace_epsg must be an integer.")
+
         self.workspace_id = workspace_id
+        self.workspace_epsg = workspace_epsg
+
         self._gis = gis
         self._layer = layer
         self._message_handler = message_handler
 
         self.geometry_definition = layer.geometry_definition
+
+    def _where_workspace(self) -> str:
+        return f"workspace_id = '{self.workspace_id}'"
+
+    def update_feature(self, feature: ToolboxFeature) -> bool:
+
+        if feature is None:
+            self._message_handler.error("Feature cannot be None.")
+            return False
+
+        if not feature.contains("workspace_id"):
+            self._message_handler.error("Feature must contain 'workspace_id' attribute.")
+            return False
+
+        workspace_id = feature["workspace_id"]
+
+        if workspace_id != self.workspace_id:
+            self._message_handler.error(
+                f"Feature workspace_id '{workspace_id}' does not match " f"OutputLayer workspace_id '{self.workspace_id}'."
+            )
+            return False
+
+        return self._layer.update_feature(feature)
+
+    def get_features(self) -> list[ToolboxFeature] | None:
+
+        return self._layer.get_features(
+            where=self._where_workspace(),
+            required_epsg=self.workspace_epsg,
+            read_only=False,
+        )
+
+    def get_single_feature(self) -> ToolboxFeature | None:
+
+        return self._layer.get_single_feature(
+            where=self._where_workspace(),
+            required_epsg=self.workspace_epsg,
+            read_only=False,
+        )
 
     def add_feature(self, feature: ToolboxFeature) -> bool:
 
@@ -50,7 +101,8 @@ class OutputLayer:
         # check feature geometry type
         if feature.geometry_definition != self.geometry_definition:
             self._message_handler.error(
-                f"Feature geometry type '{feature.geometry_definition}' does not match OutputLayer geometry type '{self.geometry_definition}'."
+                f"Feature geometry type '{feature.geometry_definition}' does not match "
+                f"OutputLayer geometry type '{self.geometry_definition}'."
             )
             return False
 
@@ -100,7 +152,7 @@ class OutputLayer:
             self._message_handler.error("y must be a float.")
             return None
 
-        return ToolboxFeature(
+        return ToolboxFeature.from_dict(
             {
                 "geometry": {
                     "x": x,
@@ -112,13 +164,13 @@ class OutputLayer:
                 "attributes": {
                     "workspace_id": self.workspace_id,
                 },
-            }
+            },
+            read_only=False,
         )
 
     def new_polygon(
         self,
         rings: list[list[list[float]]],
-        message_handler: MessageHandler,
     ) -> ToolboxFeature | None:
 
         if self.geometry_definition.geometry_type != "polygon":
@@ -126,24 +178,24 @@ class OutputLayer:
             return None
 
         if self._layer.epsg is None:
-            message_handler.error("Layer has no EPSG defined.")
+            self._message_handler.error("Layer has no EPSG defined.")
             return None
 
         if not isinstance(rings, list):
-            message_handler.error("rings must be a list of rings.")
+            self._message_handler.error("rings must be a list of rings.")
             return None
 
         for i, ring in enumerate(rings):
             if not isinstance(ring, list):
-                message_handler.error(f"ring[{i}] must be a list of coordinates")
+                self._message_handler.error(f"ring[{i}] must be a list of coordinates")
                 return None
 
             for j, coord in enumerate(ring):
                 if not isinstance(coord, list) or len(coord) != 2 or not all(isinstance(v, (int, float)) for v in coord):
-                    message_handler.error(f"ring[{i}][{j}] must be a list of two numbers [x, y]")
+                    self._message_handler.error(f"ring[{i}][{j}] must be a list of two numbers [x, y]")
                     return None
 
-        return ToolboxFeature(
+        return ToolboxFeature.from_dict(
             {
                 "geometry": {
                     "rings": rings,
@@ -154,38 +206,38 @@ class OutputLayer:
                 "attributes": {
                     "workspace_id": self.workspace_id,
                 },
-            }
+            },
+            read_only=False,
         )
 
     def new_polyline(
         self,
         paths: list[list[list[float]]],
-        message_handler: MessageHandler,
     ) -> ToolboxFeature | None:
 
         if self.geometry_definition.geometry_type != "polyline":
-            message_handler.error("Layer geometry type is not polyline.")
+            self._message_handler.error("Layer geometry type is not polyline.")
             return None
 
         if self._layer.epsg is None:
-            message_handler.error("Layer has no EPSG defined.")
+            self._message_handler.error("Layer has no EPSG defined.")
             return None
 
         if not isinstance(paths, list):
-            message_handler.error("paths must be a list of paths.")
+            self._message_handler.error("paths must be a list of paths.")
             return None
 
         for i, path in enumerate(paths):
             if not isinstance(path, list):
-                message_handler.error(f"path[{i}] must be a list of coordinates")
+                self._message_handler.error(f"path[{i}] must be a list of coordinates")
                 return None
 
             for j, coord in enumerate(path):
                 if not isinstance(coord, list) or len(coord) != 2 or not all(isinstance(v, (int, float)) for v in coord):
-                    message_handler.error(f"path[{i}][{j}] must be a list of two numbers [x, y]")
+                    self._message_handler.error(f"path[{i}][{j}] must be a list of two numbers [x, y]")
                     return None
 
-        return ToolboxFeature(
+        return ToolboxFeature.from_dict(
             {
                 "geometry": {
                     "paths": paths,
@@ -196,5 +248,6 @@ class OutputLayer:
                 "attributes": {
                     "workspace_id": self.workspace_id,
                 },
-            }
+            },
+            read_only=False,
         )

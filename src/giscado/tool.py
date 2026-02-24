@@ -1,8 +1,9 @@
 from typing import Literal, Callable, get_args
 import inspect
 
-from .gis import ToolboxGIS, ToolboxFeature
+from .gis import ToolboxFeature
 from .output import OutputLayer
+from .input import InputLayer
 from .messaging import MessageHandler
 from .definitions import SettingValueType
 
@@ -11,24 +12,24 @@ class ToolContext:
 
     def __init__(
         self,
-        gis: ToolboxGIS,
         workspace_id: str,
-        epsg: int,
+        workspace_epsg: int,
         workspace_feature: ToolboxFeature,
-        input_features: list[ToolboxFeature] | None,
         output_layers: dict[str, OutputLayer],
+        input_layers: dict[str, InputLayer],
+        input_features: list[ToolboxFeature] | None,
         settings: dict[str, SettingValueType],
         message_handler: MessageHandler,
     ) -> None:
 
-        self._gis = gis
+        self._workspace_feature = workspace_feature
+        self._input_layers = input_layers
         self._output_layers = output_layers
         self._message_handler = message_handler
         self._settings = settings
 
         self.workspace_id = workspace_id
-        self.epsg = epsg
-        self.workspace_feature = workspace_feature
+        self.workspace_epsg = workspace_epsg
         self.input_features = input_features
 
     def get_setting(self, name: str) -> SettingValueType | None:
@@ -36,6 +37,9 @@ class ToolContext:
 
     def get_output_layer(self, layer_name: str) -> OutputLayer | None:
         return self._output_layers.get(layer_name, None)
+
+    def get_input_layer(self, layer_name: str) -> InputLayer | None:
+        return self._input_layers.get(layer_name, None)
 
     def info(self, message: str) -> None:
         self._message_handler.info(message)

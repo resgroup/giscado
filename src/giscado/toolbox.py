@@ -2,6 +2,8 @@ import logging
 import json
 import re
 
+from giscado.input import InputLayer
+
 from .gis import (
     ToolboxGIS,
     ToolboxLayer,
@@ -43,13 +45,13 @@ class ToolboxBase:
 
     tools: list[Tool] = []
 
-    input_layer_definitions: list[InputLayerDefinition] = []
-    output_layer_definitions: list[OutputLayerDefinition] = []
+    input_layers: list[InputLayerDefinition] = []
+    output_layers: list[OutputLayerDefinition] = []
 
     tags: list[str] = []
     share_groups: list[str] = []
 
-    required_settings: list[SettingDefinition] = []
+    settings: list[SettingDefinition] = []
 
     def __init__(
         self,
@@ -94,7 +96,7 @@ class ToolboxBase:
         if len(self.tools) < 1:
             raise ValueError("Toolbox must define at least one tool.")
 
-        if len(self.output_layer_definitions) < 1:
+        if len(self.output_layers) < 1:
             raise ValueError("Toolbox must define at least one output layer definition.")
 
         if not self._are_tool_codes_unique(self.tools):
@@ -118,10 +120,10 @@ class ToolboxBase:
 
         self._verify_settings(
             settings,
-            required_settings=self.required_settings,
+            required_settings=self.settings,
         )
 
-        self.settings = settings or {}
+        self.setting_values = settings or {}
 
         self._gis = ToolboxGIS(
             arcgis_portal_url=arcgis_portal_url,
@@ -257,7 +259,7 @@ class ToolboxBase:
         logging.info("Retrieving input layers...")
         input_layers: dict[str, ToolboxLayer] = {}
 
-        for layer_def in self.input_layer_definitions:
+        for layer_def in self.input_layers:
 
             if layer_def.key not in self.input_layer_urls:
                 raise ValueError(f"Input layer URL is required for input layer with key: {layer_def.key}")
@@ -270,7 +272,7 @@ class ToolboxBase:
         logging.info("Retrieving output layers...")
         output_layers: dict[str, ToolboxLayer] = {}
 
-        for output_layer_def in self.output_layer_definitions:
+        for output_layer_def in self.output_layers:
 
             if output_layer_def.name not in self._set_up_state.output_layer_urls:
                 raise ValueError(f"Output layer URL is required for output layer with name: {output_layer_def.name}")
@@ -398,20 +400,32 @@ class ToolboxBase:
                     gis=self._gis,
                     layer=output_layer,
                     workspace_id=workspace_id,
+                    workspace_epsg=self.epsg_code,
                     message_handler=message_handler,
                 )
                 for name, output_layer in output_layers.items()
             }
+
+            input_layers_with_context: dict[str, InputLayer] = {
+                key: InputLayer(
+                    workspace_epsg=self.epsg_code,
+                    gis=self._gis,
+                    layer=input_layer,
+                    message_handler=message_handler,
+                )
+                for key, input_layer in input_layers.items()
+            }
+
             try:
                 success = tool(
                     ToolContext(
-                        gis=self._gis,
                         workspace_id=workspace_id,
-                        epsg=self.epsg_code,
+                        workspace_epsg=self.epsg_code,
                         workspace_feature=workspace_feature,
                         input_features=input_features,
+                        input_layers=input_layers_with_context,
                         output_layers=output_layers_with_context,
-                        settings=self.settings,
+                        settings=self.setting_values,
                         message_handler=message_handler,
                     )
                 )
@@ -576,7 +590,7 @@ class _ToolBoxSetup:
         self.share_groups = toolbox.share_groups
         self.queue_table_name = toolbox.queue_table_name
         self.manifest_table_name = toolbox.manifest_table_name
-        self.output_layer_definitions = toolbox.output_layer_definitions
+        self.output_layer_definitions = toolbox.output_layers
         self.input_layer_urls = input_layer_urls
 
     def get(self) -> "_ToolBoxSetup.ToolboxSetUpState | None":

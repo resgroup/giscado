@@ -9,13 +9,8 @@ from .definitions import (
 )
 
 from .gis import (
-    ToolboxFeatureService,
-    ToolboxRow,
     ToolboxFeatureCentroid,
     ToolboxFeature,
-    ToolboxTable,
-    ToolboxLayer,
-    ToolboxGIS,
 )
 
 from .output import OutputLayer
@@ -37,13 +32,8 @@ __all__ = [
     "SettingDefinition",
     "FieldDefinition",
     "GeometryDefinition",
-    "ToolboxFeatureService",
-    "ToolboxRow",
     "ToolboxFeatureCentroid",
     "ToolboxFeature",
-    "ToolboxTable",
-    "ToolboxLayer",
-    "ToolboxGIS",
     "OutputLayer",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",

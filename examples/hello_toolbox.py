@@ -69,7 +69,7 @@ class HelloToolbox(ToolboxBase):
         ),
     ]
 
-    output_layer_definitions = [
+    output_layers = [
         OutputLayerDefinition(
             name="hello_output",
             description="Hello Output Layer",
@@ -80,16 +80,16 @@ class HelloToolbox(ToolboxBase):
         ),
     ]
 
-    input_layer_definitions = [
+    input_layers = [
         InputLayerDefinition(
             key="hello_input",
             geometry=GeometryDefinition(geometry_type="polygon"),
         ),
     ]
 
-    required_settings = [
+    settings = [
         SettingDefinition(
-            name="dummy_source_data_feature_layer_url",
+            name="dummy_setting",
             description="URL for source data",
             field_type="string",
         ),
@@ -152,7 +152,7 @@ if __name__ == "__main__":
             "feature_service_name": "hello_toolbox_gb",
             "epsg_code": 27700,
             "settings": {
-                "dummy_source_data_feature_layer_url": "http://www.google.com",
+                "dummy_setting": "hola",
             },
         },
     ]
