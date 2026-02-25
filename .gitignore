@@ -208,3 +208,5 @@ __marimo__/
 .vscode/pyrightconfig.json
 mypy.ini
 temp.json
+AzuriteConfig
+__azurite_db_table__.json

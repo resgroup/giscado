@@ -258,6 +258,7 @@ class ToolboxBase:
 
         logging.info("Retrieving input layers...")
         input_layers: dict[str, ToolboxLayer] = {}
+        input_layer_globalid_field_names: dict[str, str] = {}
 
         for layer_def in self.input_layers:
 
@@ -268,6 +269,8 @@ class ToolboxBase:
                 self.input_layer_urls[layer_def.key],
                 read_only=True,
             )
+
+            input_layer_globalid_field_names[layer_def.key] = layer_def.globalid_field_name
 
         logging.info("Retrieving output layers...")
         output_layers: dict[str, ToolboxLayer] = {}
@@ -348,53 +351,6 @@ class ToolboxBase:
                 self._fail(queue_table, row)
                 continue
 
-            if tool.feature_input_type in ("multi", "single"):
-
-                if tool.input_layer_key is None:
-                    logging.error(
-                        f"Tool with feature input type '{tool.feature_input_type}' must have an input_layer_key defined."
-                    )
-                    self._fail(queue_table, row)
-                    continue
-
-                if input_feature_ids is None or len(input_feature_ids) == 0:
-                    logging.error(
-                        f"No input feature IDs provided for tool with feature input type '{tool.feature_input_type}'."
-                    )
-                    self._fail(queue_table, row)
-                    continue
-
-                input_layer = input_layers[tool.input_layer_key]
-                input_layer_where = (
-                    f"{tool.input_layer_globalid_field_name} IN ({','.join([f'\'{fid}\'' for fid in input_feature_ids])})"
-                )
-
-                input_features = input_layer.get_features(
-                    where=input_layer_where,
-                    required_epsg=self.epsg_code,
-                    return_centroid=True,
-                    return_geometry=True,
-                )
-
-                if input_features is None:
-                    logging.error(f"Failed to retrieve input features for workspace {workspace_id}.")
-                    self._fail(queue_table, row)
-                    continue
-
-                if len(input_features) < 1:
-                    logging.warning(
-                        f"No input features found for workspace {workspace_id} for input type {tool.feature_input_type}."
-                    )
-                    self._fail(queue_table, row)
-                    continue
-
-            elif tool.feature_input_type == "None":
-                input_features = None
-            else:
-                logging.error(f"Unknown tool feature input type: {tool.feature_input_type}.")
-                self._fail(queue_table, row)
-                continue
-
             output_layers_with_context: dict[str, OutputLayer] = {
                 name: OutputLayer(
                     gis=self._gis,
@@ -411,6 +367,7 @@ class ToolboxBase:
                     toolbox_epsg=self.epsg_code,
                     gis=self._gis,
                     layer=input_layer,
+                    globalid_field_name=input_layer_globalid_field_names[key],
                     message_handler=message_handler,
                 )
                 for key, input_layer in input_layers.items()
@@ -422,7 +379,9 @@ class ToolboxBase:
                         workspace_id=workspace_id,
                         toolbox_epsg=self.epsg_code,
                         workspace_feature=workspace_feature,
-                        input_features=input_features,
+                        input_feature_ids=input_feature_ids,
+                        feature_input_type=tool.feature_input_type,
+                        input_features_layer_key=tool.input_layer_key,
                         input_layers=input_layers_with_context,
                         output_layers=output_layers_with_context,
                         settings=self.setting_values,

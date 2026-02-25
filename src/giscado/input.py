@@ -13,6 +13,7 @@ class InputLayer:
         toolbox_epsg: int,
         gis: ToolboxGIS,
         layer: ToolboxLayer,
+        globalid_field_name: str,
         message_handler: MessageHandler,
     ) -> None:
 
@@ -38,24 +39,29 @@ class InputLayer:
             raise ValueError("Input layer must be read_only.")
 
         self.toolbox_epsg = toolbox_epsg
+        self.globalid_field_name = globalid_field_name
+        self.geometry_definition = layer.geometry_definition
+
         self._gis = gis
         self._layer = layer
         self._message_handler = message_handler
 
-        self.geometry_definition = layer.geometry_definition
-
-    def get_features(self, where: str) -> list[ToolboxFeature] | None:
+    def get_features(self, where: str, return_centroid: bool = False) -> list[ToolboxFeature] | None:
 
         return self._layer.get_features(
             where=where,
             required_epsg=self.toolbox_epsg,
             read_only=True,
+            return_centroid=return_centroid,
+            return_geometry=True,
         )
 
-    def get_single_feature(self, where: str) -> ToolboxFeature | None:
+    def get_single_feature(self, where: str, return_centroid: bool = False) -> ToolboxFeature | None:
 
         return self._layer.get_single_feature(
             where=where,
             required_epsg=self.toolbox_epsg,
             read_only=True,
+            return_centroid=return_centroid,
+            return_geometry=True,
         )

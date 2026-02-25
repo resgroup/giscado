@@ -5,9 +5,12 @@ import re
 from typing import Any
 
 from arcgis.gis import GIS, Item
-from arcgis.features import FeatureLayer, FeatureLayerCollection, Table
+from arcgis.features import FeatureLayer, FeatureLayerCollection, Table, Feature
 
 from .definitions import GeometryDefinition
+
+from ._internals.dissolve import dissolve_shared_edges
+from ._internals.buffer import buffer
 
 
 def _check_schema_change_success(result) -> bool:
@@ -35,8 +38,6 @@ def _check_feature_add_success(result) -> bool:
 
 
 def _check_feature_delete_success(result) -> bool:
-
-    logging.info(result)
 
     if not result:
         logging.error("No result returned from delete operation.")
@@ -96,6 +97,92 @@ def _update_feature(
         return True
     else:
         return False
+
+
+class FeatureActionBase:
+    def __call__(
+        self,
+        features: list[Feature],
+        gis: GIS,
+        epsg: int,
+    ) -> list[Feature]:
+
+        raise NotImplementedError("FeatureActionBase is an abstract base class. Implement __call__ in a subclass.")
+
+
+class DissolveSharedEdgeAction(FeatureActionBase):
+
+    def __init__(
+        self,
+        min_shared_edge_length: float = 0.0,
+        keep_attributes: bool = True,
+    ) -> None:
+
+        if min_shared_edge_length < 0:
+            raise ValueError("min_shared_edge_length must be non-negative.")
+
+        if not isinstance(keep_attributes, bool):
+            raise ValueError("keep_attributes must be a boolean.")
+
+        self.min_shared_edge_length = min_shared_edge_length
+        self.keep_attributes = keep_attributes
+
+    def __call__(
+        self,
+        features: list[Feature],
+        gis: GIS,
+        epsg: int,
+    ) -> list[Feature]:
+
+        return dissolve_shared_edges(
+            features=features,
+            gis=gis,
+            epsg=epsg,
+            min_shared_edge_length=self.min_shared_edge_length,
+            keep_attributes=self.keep_attributes,
+        )
+
+
+class BufferAction(FeatureActionBase):
+
+    def __init__(
+        self,
+        distance: float,
+        unit: str = "meters",
+        keep_attributes: bool = True,
+    ) -> None:
+
+        if not isinstance(distance, (int, float)):
+            raise ValueError("Buffer distance must be a number.")
+
+        if distance < 0:
+            raise ValueError("Buffer distance must be non-negative.")
+
+        if unit not in ("meters", "feet", "kilometers", "miles"):
+            raise ValueError("Buffer unit must be one of: 'meters', 'feet', 'kilometers', 'miles'.")
+
+        if not isinstance(keep_attributes, bool):
+            raise ValueError("keep_attributes must be a boolean.")
+
+        self.distance = distance
+        self.unit = unit
+        self.keep_attributes = keep_attributes
+
+    def __call__(
+        self,
+        features: list[Feature],
+        gis: GIS,
+        epsg: int,
+    ) -> list[Feature]:
+
+        return buffer(
+            features=features,
+            gis=gis,
+            epsg=epsg,
+            distance=self.distance,
+            unit=self.unit,
+            keep_attributes=self.keep_attributes,
+        )
 
 
 class ToolboxFeatureService:
@@ -603,6 +690,7 @@ class ToolboxLayer:
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
+        actions: list[FeatureActionBase] | None = None,
     ) -> list[ToolboxFeature] | None:
 
         if required_epsg is not None and not isinstance(required_epsg, int):
@@ -641,7 +729,22 @@ class ToolboxLayer:
             logging.error("Failed to query layer.")
             return None
 
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+        if not result.features:
+            return []
+
+        features: list[Feature] = result.features
+
+        if actions:
+
+            for action in actions:
+
+                features = action(
+                    features=features,
+                    epsg=required_epsg,
+                    gis=self._gis._gis,
+                )
+
+        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in features]
 
     def get_single_feature(
         self,

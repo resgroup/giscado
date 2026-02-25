@@ -16,6 +16,12 @@ GeometryType = Literal[
 
 SettingValueType = str | int | float | bool
 
+FeatureInputType = Literal[
+    "multi",
+    "single",
+    "none",
+]
+
 _STANDARD_FIELDS = [
     {
         "name": "objectid",
@@ -206,6 +212,7 @@ class InputLayerDefinition:
         self,
         key: str,
         geometry: GeometryDefinition,
+        globalid_field_name: str = "globalid",
     ) -> None:
 
         if not key:
@@ -213,6 +220,7 @@ class InputLayerDefinition:
 
         self.key = key
         self.geometry = geometry
+        self.globalid_field_name = globalid_field_name
 
 
 class OutputLayerDefinition:

@@ -1,11 +1,11 @@
-from typing import Literal, Callable, get_args
+from typing import Callable, get_args
 import inspect
 
-from .gis import ToolboxFeature
+from .gis import ToolboxFeature, FeatureActionBase
 from .output import OutputLayer
 from .input import InputLayer
 from .messaging import MessageHandler
-from .definitions import SettingValueType
+from .definitions import SettingValueType, FeatureInputType
 
 
 class ToolContext:
@@ -17,7 +17,9 @@ class ToolContext:
         workspace_feature: ToolboxFeature,
         output_layers: dict[str, OutputLayer],
         input_layers: dict[str, InputLayer],
-        input_features: list[ToolboxFeature] | None,
+        feature_input_type: FeatureInputType,
+        input_feature_ids: list[str] | None,
+        input_features_layer_key: str | None,
         settings: dict[str, SettingValueType],
         message_handler: MessageHandler,
     ) -> None:
@@ -27,10 +29,65 @@ class ToolContext:
         self._output_layers = output_layers
         self._message_handler = message_handler
         self._settings = settings
+        self._feature_input_type = feature_input_type
+        self._input_feature_ids = input_feature_ids
+        self._input_features_layer_key = input_features_layer_key
 
         self.workspace_id = workspace_id
         self.toolbox_epsg = toolbox_epsg
-        self.input_features = input_features
+
+    @property
+    def input_features_defined(self) -> bool:
+
+        if self._feature_input_type in ("multi", "single"):
+            return self._input_feature_ids is not None and len(self._input_feature_ids) > 0
+
+        return False
+
+    def get_input_features(self, actions: list[FeatureActionBase] | None = None) -> list[ToolboxFeature] | None:
+
+        if self._feature_input_type in ("multi", "single"):
+
+            if self._input_features_layer_key is None:
+                self._message_handler.error(
+                    f"Tool with feature input type '{self._feature_input_type}' must have an input_layer_key defined."
+                )
+                return None
+
+            if self._input_feature_ids is None or len(self._input_feature_ids) == 0:
+                self._message_handler.error(
+                    f"No input feature IDs provided for tool with feature input type '{self._feature_input_type}'."
+                )
+                return None
+
+            input_layer = self._input_layers[self._input_features_layer_key]
+
+            input_layer_where = (
+                f"{input_layer.globalid_field_name} IN ({','.join([f'\'{fid}\'' for fid in self._input_feature_ids])})"
+            )
+
+            input_features = input_layer.get_features(
+                where=input_layer_where,
+                return_centroid=True,
+            )
+
+            if input_features is None:
+                self._message_handler.error(f"Failed to retrieve input features for workspace {self.workspace_id}.")
+                return None
+
+            if len(input_features) < 1:
+                self._message_handler.warning(
+                    f"No input features found for workspace {self.workspace_id} for input type {self._feature_input_type}."
+                )
+                return None
+
+            return input_features
+
+        elif self._feature_input_type == "none":
+            return None
+        else:
+            self._message_handler.error(f"Unknown tool feature input type: {self._feature_input_type}.")
+            return None
 
     def get_setting(self, name: str) -> SettingValueType | None:
         return self._settings.get(name, None)
@@ -47,7 +104,8 @@ class ToolContext:
 
         if self._workspace_feature["globalid"] != self.workspace_id:
             self._message_handler.error(
-                f"Workspace feature globalid '{self._workspace_feature['globalid']}' does not match workspace_id '{self.workspace_id}'."
+                f"Workspace feature globalid '{self._workspace_feature['globalid']}' "
+                f"does not match workspace_id '{self.workspace_id}'."
             )
             return None
 
@@ -69,7 +127,8 @@ class ToolContext:
 
         if layer.toolbox_epsg != self.toolbox_epsg:
             self._message_handler.error(
-                f"Output layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} compared to Context Toolbox EPSG {self.toolbox_epsg}."
+                f"Output layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} "
+                f"compared to Context Toolbox EPSG {self.toolbox_epsg}."
             )
             return None
 
@@ -85,7 +144,8 @@ class ToolContext:
 
         if layer.toolbox_epsg != self.toolbox_epsg:
             self._message_handler.error(
-                f"Input layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} compared to Context Toolbox EPSG {self.toolbox_epsg}."
+                f"Input layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} "
+                f"compared to Context Toolbox EPSG {self.toolbox_epsg}."
             )
             return None
 
@@ -103,8 +163,6 @@ class ToolContext:
     def progress(self, message: str) -> None:
         self._message_handler.progress(message)
 
-
-FeatureInputType = Literal["multi", "single", "none"]
 
 ToolAction = Callable[[ToolContext], bool]
 
