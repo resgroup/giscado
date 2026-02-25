@@ -142,10 +142,19 @@ if __name__ == "__main__":
     if not input_layer_url:
         raise ValueError("INPUT_LAYER_URL environment variable is required.")
 
+    use_datum_transformation_lookup_table = getenv("USE_DATUM_TRANSFORMATION_LOOKUP_TABLE", "false").lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+
     datum_transformation_lookup_table_url = getenv("DATUM_TRANSFORMATION_LOOKUP_TABLE_URL")
 
-    if not datum_transformation_lookup_table_url:
-        raise ValueError("DATUM_TRANSFORMATION_LOOKUP_TABLE_URL environment variable is required.")
+    if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
+        raise ValueError(
+            "DATUM_TRANSFORMATION_LOOKUP_TABLE_URL environment variable is "
+            "required when USE_DATUM_TRANSFORMATION_LOOKUP_TABLE is true."
+        )
 
     regions = [
         {
@@ -166,6 +175,7 @@ if __name__ == "__main__":
             feature_service_name=region["feature_service_name"],
             epsg_code=region["epsg_code"],
             settings=region["settings"],
+            use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
             datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
             workspace_layer_url=workspace_layer_url,
             input_layer_urls={
