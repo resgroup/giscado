@@ -132,11 +132,9 @@ class OutputLayer:
 
     def delete_for_workspace(self) -> bool:
 
-        self._layer.delete_features(
+        return self._layer.delete_features(
             where=f"workspace_id = '{self.workspace_id}'",
         )
-
-        return True
 
     def new_point(
         self,

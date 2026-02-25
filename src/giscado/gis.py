@@ -576,6 +576,8 @@ class ToolboxLayer:
             logging.error("Refusing to delete all features in the layer. Please provide a more restrictive where clause.")
             return False
 
+        logging.info(f"Deleting features from layer {self.url} with where clause: {where}")
+
         delete_result = self._feature_layer.delete_features(where=where)
 
         if _check_feature_delete_success(delete_result):
