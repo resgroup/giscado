@@ -10,7 +10,7 @@ from .messaging import MessageHandler
 class InputLayer:
     def __init__(
         self,
-        workspace_epsg: int,
+        toolbox_epsg: int,
         gis: ToolboxGIS,
         layer: ToolboxLayer,
         message_handler: MessageHandler,
@@ -22,8 +22,8 @@ class InputLayer:
         if layer is None:
             raise ValueError("layer cannot be None.")
 
-        if workspace_epsg is None:
-            raise ValueError("workspace_epsg cannot be None.")
+        if toolbox_epsg is None:
+            raise ValueError("toolbox_epsg cannot be None.")
 
         if not isinstance(gis, ToolboxGIS):
             raise ValueError("GIS must be an instance of ToolboxGIS.")
@@ -31,13 +31,13 @@ class InputLayer:
         if not isinstance(layer, ToolboxLayer):
             raise ValueError("layer must be an instance of ToolboxLayer.")
 
-        if not isinstance(workspace_epsg, int):
-            raise ValueError("workspace_epsg must be an integer.")
+        if not isinstance(toolbox_epsg, int):
+            raise ValueError("toolbox_epsg must be an integer.")
 
         if not layer.read_only:
             raise ValueError("Input layer must be read_only.")
 
-        self.workspace_epsg = workspace_epsg
+        self.toolbox_epsg = toolbox_epsg
         self._gis = gis
         self._layer = layer
         self._message_handler = message_handler
@@ -48,7 +48,7 @@ class InputLayer:
 
         return self._layer.get_features(
             where=where,
-            required_epsg=self.workspace_epsg,
+            required_epsg=self.toolbox_epsg,
             read_only=True,
         )
 
@@ -56,6 +56,6 @@ class InputLayer:
 
         return self._layer.get_single_feature(
             where=where,
-            required_epsg=self.workspace_epsg,
+            required_epsg=self.toolbox_epsg,
             read_only=True,
         )

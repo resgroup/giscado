@@ -400,7 +400,7 @@ class ToolboxBase:
                     gis=self._gis,
                     layer=output_layer,
                     workspace_id=workspace_id,
-                    workspace_epsg=self.epsg_code,
+                    toolbox_epsg=self.epsg_code,
                     message_handler=message_handler,
                 )
                 for name, output_layer in output_layers.items()
@@ -408,7 +408,7 @@ class ToolboxBase:
 
             input_layers_with_context: dict[str, InputLayer] = {
                 key: InputLayer(
-                    workspace_epsg=self.epsg_code,
+                    toolbox_epsg=self.epsg_code,
                     gis=self._gis,
                     layer=input_layer,
                     message_handler=message_handler,
@@ -420,7 +420,7 @@ class ToolboxBase:
                 success = tool(
                     ToolContext(
                         workspace_id=workspace_id,
-                        workspace_epsg=self.epsg_code,
+                        toolbox_epsg=self.epsg_code,
                         workspace_feature=workspace_feature,
                         input_features=input_features,
                         input_layers=input_layers_with_context,

@@ -11,7 +11,7 @@ class OutputLayer:
     def __init__(
         self,
         workspace_id: str,
-        workspace_epsg: int,
+        toolbox_epsg: int,
         gis: ToolboxGIS,
         layer: ToolboxLayer,
         message_handler: MessageHandler,
@@ -38,14 +38,17 @@ class OutputLayer:
         if not isinstance(workspace_id, str):
             raise ValueError("workspace_id must be a string.")
 
-        if workspace_epsg is None:
-            raise ValueError("workspace_epsg cannot be None.")
+        if toolbox_epsg is None:
+            raise ValueError("EPSG cannot be None.")
 
-        if not isinstance(workspace_epsg, int):
-            raise ValueError("workspace_epsg must be an integer.")
+        if not isinstance(toolbox_epsg, int):
+            raise ValueError("EPSG must be an integer.")
+
+        if layer.epsg is not None and layer.epsg != toolbox_epsg:
+            raise ValueError(f"Output Layer EPSG {layer.epsg} does not match Toolbox EPSG {toolbox_epsg}.")
 
         self.workspace_id = workspace_id
-        self.workspace_epsg = workspace_epsg
+        self.toolbox_epsg = toolbox_epsg
 
         self._gis = gis
         self._layer = layer
@@ -80,7 +83,7 @@ class OutputLayer:
 
         return self._layer.get_features(
             where=self._where_workspace(),
-            required_epsg=self.workspace_epsg,
+            required_epsg=self.toolbox_epsg,
             read_only=False,
         )
 
@@ -88,7 +91,7 @@ class OutputLayer:
 
         return self._layer.get_single_feature(
             where=self._where_workspace(),
-            required_epsg=self.workspace_epsg,
+            required_epsg=self.toolbox_epsg,
             read_only=False,
         )
 
@@ -104,6 +107,11 @@ class OutputLayer:
                 f"Feature geometry type '{feature.geometry_definition}' does not match "
                 f"OutputLayer geometry type '{self.geometry_definition}'."
             )
+            return False
+
+        # check feature EPSG
+        if feature.epsg != self.toolbox_epsg:
+            self._message_handler.error(f"Feature EPSG {feature.epsg} does not match Toolbox EPSG {self.toolbox_epsg}.")
             return False
 
         if feature.contains("workspace_id"):

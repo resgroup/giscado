@@ -13,7 +13,7 @@ class ToolContext:
     def __init__(
         self,
         workspace_id: str,
-        workspace_epsg: int,
+        toolbox_epsg: int,
         workspace_feature: ToolboxFeature,
         output_layers: dict[str, OutputLayer],
         input_layers: dict[str, InputLayer],
@@ -29,17 +29,67 @@ class ToolContext:
         self._settings = settings
 
         self.workspace_id = workspace_id
-        self.workspace_epsg = workspace_epsg
+        self.toolbox_epsg = toolbox_epsg
         self.input_features = input_features
 
     def get_setting(self, name: str) -> SettingValueType | None:
         return self._settings.get(name, None)
 
+    def get_workspace_feature(self) -> ToolboxFeature | None:
+
+        if self._workspace_feature is None:
+            self._message_handler.error("Workspace feature is None.")
+            return None
+
+        if not self._workspace_feature.contains("globalid"):
+            self._message_handler.error("Workspace feature does not contain 'globalid' attribute.")
+            return None
+
+        if self._workspace_feature["globalid"] != self.workspace_id:
+            self._message_handler.error(
+                f"Workspace feature globalid '{self._workspace_feature['globalid']}' does not match workspace_id '{self.workspace_id}'."
+            )
+            return None
+
+        if self._workspace_feature.epsg != self.toolbox_epsg:
+            self._message_handler.error(
+                f"Workspace feature EPSG {self._workspace_feature.epsg} does not match toolbox EPSG {self.toolbox_epsg}."
+            )
+            return None
+
+        return self._workspace_feature
+
     def get_output_layer(self, layer_name: str) -> OutputLayer | None:
-        return self._output_layers.get(layer_name, None)
+
+        layer = self._output_layers.get(layer_name, None)
+
+        if layer is None:
+            self._message_handler.error(f"Output layer '{layer_name}' not found.")
+            return None
+
+        if layer.toolbox_epsg != self.toolbox_epsg:
+            self._message_handler.error(
+                f"Output layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} compared to Context Toolbox EPSG {self.toolbox_epsg}."
+            )
+            return None
+
+        return layer
 
     def get_input_layer(self, layer_name: str) -> InputLayer | None:
-        return self._input_layers.get(layer_name, None)
+
+        layer = self._input_layers.get(layer_name, None)
+
+        if layer is None:
+            self._message_handler.error(f"Input layer '{layer_name}' not found.")
+            return None
+
+        if layer.toolbox_epsg != self.toolbox_epsg:
+            self._message_handler.error(
+                f"Input layer '{layer_name}' has inconsistent Toolbox EPSG {layer.toolbox_epsg} compared to Context Toolbox EPSG {self.toolbox_epsg}."
+            )
+            return None
+
+        return layer
 
     def info(self, message: str) -> None:
         self._message_handler.info(message)
