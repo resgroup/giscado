@@ -15,6 +15,8 @@ from .gis import (
 
 from .output import OutputLayer
 
+from .input import InputLayer
+
 from .status_codes import (
     TOOLBOX_QUEUE_STATUS_QUEUED,
     TOOLBOX_QUEUE_STATUS_PROCESSING,
@@ -35,6 +37,7 @@ __all__ = [
     "ToolboxFeatureCentroid",
     "ToolboxFeature",
     "OutputLayer",
+    "InputLayer",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",
     "TOOLBOX_QUEUE_STATUS_COMPLETED",
