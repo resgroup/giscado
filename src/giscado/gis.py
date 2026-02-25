@@ -42,7 +42,9 @@ def _check_feature_delete_success(result) -> bool:
         logging.error("No result returned from delete operation.")
         return False
 
-    if not result.get("deleteResults"):
+    deleteResults = result.get("deleteResults", None)
+
+    if deleteResults is None:
         logging.error("No deleteResults in result. Available keys: " + ", ".join(result.keys()))
         return False
 
