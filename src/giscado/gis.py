@@ -36,7 +36,14 @@ def _check_feature_add_success(result) -> bool:
 
 def _check_feature_delete_success(result) -> bool:
 
-    if not result or not result.get("deleteResults"):
+    logging.info(result)
+
+    if not result:
+        logging.error("No result returned from delete operation.")
+        return False
+
+    if not result.get("deleteResults"):
+        logging.error("No deleteResults in result. Available keys: " + ", ".join(result.keys()))
         return False
 
     for layer_res in result["deleteResults"]:
