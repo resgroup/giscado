@@ -707,13 +707,27 @@ class ToolboxLayer:
 
         logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
 
-        result = self._feature_layer.query(
-            where="1=1",
-            geometry=extent,
-            geometry_type="esriGeometryEnvelope",
-            spatial_rel="esriSpatialRelIntersects",
-            out_fields="OBJECTID",
+        data = self._query_bbox(
+            envelope=extent,
+            layer_url=self.url,
+            out_fields=out_fields,
+            return_geometry=return_geometry,
+            return_centroid=return_centroid,
+            use_tile_mode=True,
+            quantization_tolerance=5.0,  # adjust as needed for performance/accuracy
         )
+
+        print(data)
+
+        raise Exception("stop")
+
+        # result = self._feature_layer.query(
+        #     where="1=1",
+        #     geometry=extent,
+        #     geometry_type="esriGeometryEnvelope",
+        #     spatial_rel="esriSpatialRelIntersects",
+        #     out_fields="OBJECTID",
+        # )
 
         if result is None:
             logging.error("Failed to query layer.")
@@ -723,6 +737,86 @@ class ToolboxLayer:
             return []
 
         return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+
+    def _query_bbox(
+        self,
+        envelope: dict,
+        layer_url: str,
+        out_fields: list[str] = ["*"],
+        return_geometry: bool = True,
+        return_centroid: bool = True,
+        use_tile_mode: bool = False,
+        quantization_tolerance: float | None = None,
+    ):
+        """
+        Fast bbox query against ArcGIS FeatureServer using GIS connection.
+
+        Parameters
+        ----------
+        gis : arcgis.gis.GIS
+            Authenticated GIS object (token handled automatically)
+
+        envelope : dict
+            {
+                "xmin": ...,
+                "ymin": ...,
+                "xmax": ...,
+                "ymax": ...,
+                "spatialReference": {"wkid": 5071}
+            }
+
+        layer_url : str
+            Feature layer query endpoint (must end with /query)
+
+        out_fields : str
+            Comma-separated fields
+
+        return_geometry : bool
+            Whether to return polygon geometry
+
+        return_centroid : bool
+            Whether to return centroid
+
+        use_tile_mode : bool
+            Enables web-map tile optimization
+
+        quantization_tolerance : float | None
+            If set, enables geometry simplification for speed
+        """
+
+        sr = envelope.get("spatialReference", {}).get("wkid", 5071)
+
+        params = {
+            "f": "json",
+            "where": "1=1",
+            "geometryType": "esriGeometryEnvelope",
+            "geometry": envelope,
+            "spatialRel": "esriSpatialRelIntersects",
+            "inSR": sr,
+            "outSR": sr,
+            "returnGeometry": return_geometry,
+            "returnCentroid": return_centroid,
+            "outFields": out_fields,
+        }
+
+        # optional speed mode (web-map style)
+        if use_tile_mode:
+            params["resultType"] = "tile"
+            params["returnExceededLimitFeatures"] = "false"
+
+        # optional geometry simplification
+        if quantization_tolerance is not None:
+            params["quantizationParameters"] = {
+                "extent": envelope,
+                "mode": "view",
+                "originPosition": "upperLeft",
+                "tolerance": quantization_tolerance,
+            }
+
+        return self._gis._gis._con.get(
+            layer_url + "/query",
+            params=params,
+        )
 
     def _polygon_extent(self, geom: dict) -> dict:
         # geom is your {"rings": ..., "spatialReference": ...}
