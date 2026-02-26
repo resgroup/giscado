@@ -1,9 +1,9 @@
 from __future__ import annotations
-
+from typing import Any
 from collections import deque
 from copy import deepcopy
-from typing import Any
 from arcgis.gis import GIS
+from arcgis.geometry import Geometry
 from arcgis.geometry.functions import union as esri_union
 import logging
 
@@ -14,7 +14,7 @@ def dissolve_shared_edges(
     epsg: int,
     min_shared_edge_length: float = 0.0,
     keep_attributes: bool = True,
-) -> list[dict]:
+) -> list[dict] | None:
     """
     Dissolve polygons into connected components where polygons share an EDGE
     (shared boundary length > min_shared_edge_length). Corner-touch will NOT dissolve.
@@ -26,15 +26,37 @@ def dissolve_shared_edges(
     logging.info("Importing shapely.")
 
     try:
+        import shapely
         from shapely.geometry import shape as shp_shape
         from shapely.strtree import STRtree
     except Exception as e:
         raise RuntimeError("dissolve_shared_edges requires shapely (pip install shapely)") from e
 
-    logging.info("Shapely imported.")
+    logging.info(f"Shapely imported: {shapely}.")
 
-    geoms: list[Any] = [f["geometry"] for f in features]
-    shp = [shp_shape(g) for g in geoms]
+    shp: list[Any] = []
+
+    for i, feature in enumerate(features):
+
+        try:
+            s = Geometry(feature.get("geometry")).as_shapely
+        except Exception as e:
+            logging.error(f"Feature {i} failed ESRI→shapely conversion") from e
+            return None
+
+        if s is None:
+            logging.error(f"Feature {i} converted to None shapely geometry")
+            return None
+
+        if s.is_empty:
+            logging.error(f"Feature {i} produced empty shapely geometry")
+            return None
+
+        if not s.geom_type.endswith("Polygon"):
+            logging.error(f"Feature {i} is not polygon geometry: {s.geom_type}")
+            return None
+
+    shp.append(s)
 
     logging.info("Building spatial index.")
     tree = STRtree(shp)
