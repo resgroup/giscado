@@ -97,6 +97,25 @@ class OutputLayer:
 
     def add_feature(self, feature: ToolboxFeature) -> bool:
 
+        return self.add_features([feature])
+
+    def add_features(self, features: list[ToolboxFeature]) -> bool:
+
+        if features is None:
+            self._message_handler.error("Features cannot be None.")
+            return False
+
+        for feature in features:
+
+            prepared_ok = self._prepare_feature_to_add(feature)
+
+            if not prepared_ok:
+                return False
+
+        return self._layer.add_features(features)
+
+    def _prepare_feature_to_add(self, feature: ToolboxFeature) -> bool:
+
         if feature is None:
             self._message_handler.error("Feature cannot be None.")
             return False
@@ -121,6 +140,7 @@ class OutputLayer:
 
         if workspace_id is None:
             feature["workspace_id"] = self.workspace_id
+            return True
 
         if workspace_id != self.workspace_id:
             self._message_handler.error(
@@ -128,7 +148,7 @@ class OutputLayer:
             )
             return False
 
-        return self._layer.add_feature(feature)
+        return True
 
     def delete_for_workspace(self) -> bool:
 

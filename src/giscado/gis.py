@@ -756,16 +756,25 @@ class ToolboxLayer:
         feature: ToolboxFeature,
     ) -> bool:
 
+        return self.add_features([feature])
+
+    def add_features(
+        self,
+        features: list[ToolboxFeature],
+    ) -> bool:
+
         if self.read_only:
-            logging.error("Cannot add feature to read-only layer.")
+            logging.error("Cannot add features to read-only layer.")
             return False
 
-        if feature is None:
-            logging.error("Feature cannot be None.")
+        if not features:
+            logging.error("Features list cannot be empty.")
             return False
+
+        features_dicts = [feature.to_dict() for feature in features]
 
         add_result = self._feature_layer.edit_features(
-            adds=[feature.to_dict()],
+            adds=features_dicts,
         )
 
         if _check_feature_add_success(add_result):
