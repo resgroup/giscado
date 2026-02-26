@@ -714,7 +714,7 @@ class ToolboxLayer:
             return_geometry=return_geometry,
             return_centroid=return_centroid,
             use_tile_mode=False,
-            quantization_tolerance=5.0,  # adjust as needed for performance/accuracy
+            quantization_tolerance=None,  # adjust as needed for performance/accuracy
         )
 
         output_features = data.get("features")
