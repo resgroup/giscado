@@ -4,8 +4,8 @@ from collections import deque
 from copy import deepcopy
 from typing import Any
 from arcgis.gis import GIS
-from arcgis.features import Feature
 from arcgis.geometry.functions import union as esri_union
+import logging
 
 
 def dissolve_shared_edges(
@@ -23,15 +23,20 @@ def dissolve_shared_edges(
     if not features:
         return []
 
+    logging.info("Importing shapely.")
+
     try:
         from shapely.geometry import shape as shp_shape
         from shapely.strtree import STRtree
     except Exception as e:
         raise RuntimeError("dissolve_shared_edges requires shapely (pip install shapely)") from e
 
+    logging.info("Shapely imported.")
+
     geoms: list[Any] = [f["geometry"] for f in features]
     shp = [shp_shape(g) for g in geoms]
 
+    logging.info("Building spatial index.")
     tree = STRtree(shp)
     idx = {id(g): i for i, g in enumerate(shp)}
 
@@ -40,6 +45,7 @@ def dissolve_shared_edges(
         bb = b if b.is_valid else b.buffer(0)
         return aa.boundary.intersection(bb.boundary).length > min_shared_edge_length
 
+    logging.info("Finding shared edges and building adjacency list.")
     n = len(shp)
     adj: list[list[int]] = [[] for _ in range(n)]
 
