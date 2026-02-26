@@ -8,18 +8,18 @@ from arcgis.geometry.functions import buffer as esri_buffer
 
 
 def buffer(
-    features: list[Feature],
+    features: list[dict],
     gis: GIS,
     epsg: int,
     distance: float,
     unit: str = "esriMeters",
     keep_attributes: bool = True,
-) -> list[Feature]:
+) -> list[dict]:
 
     if not features:
         return []
 
-    geoms = [f.geometry for f in features if f.geometry]
+    geoms = [f["geometry"] for f in features if f.get("geometry")]
 
     buffered = esri_buffer(
         geometries=geoms,
@@ -36,8 +36,9 @@ def buffer(
         out_geoms = buffered
 
     out = []
+
     for i, g in enumerate(out_geoms):
-        attrs = deepcopy(features[i].attributes) if keep_attributes else {}
-        out.append(Feature(geometry=g, attributes=attrs))
+        attrs = deepcopy(features[i].get("attributes", {})) if keep_attributes else {}
+        out.append(Feature(geometry=g, attributes=attrs).as_dict)
 
     return out

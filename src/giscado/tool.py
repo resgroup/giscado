@@ -1,7 +1,7 @@
 from typing import Callable, get_args
 import inspect
 
-from .gis import ToolboxFeature, FeatureActionBase
+from .gis import ToolboxGIS, ToolboxLayer, ToolboxFeature
 from .output import OutputLayer
 from .input import InputLayer
 from .messaging import MessageHandler
@@ -12,9 +12,11 @@ class ToolContext:
 
     def __init__(
         self,
+        gis: ToolboxGIS,
         workspace_id: str,
         toolbox_epsg: int,
-        workspace_feature: ToolboxFeature,
+        workspace_layer: ToolboxLayer,
+        workspace_globalid_field_name: str,
         output_layers: dict[str, OutputLayer],
         input_layers: dict[str, InputLayer],
         feature_input_type: FeatureInputType,
@@ -24,27 +26,66 @@ class ToolContext:
         message_handler: MessageHandler,
     ) -> None:
 
-        self._workspace_feature = workspace_feature
+        self._gis = gis
+
+        self._workspace_layer = workspace_layer
+        self._workspace_globalid_field_name = workspace_globalid_field_name
+
         self._input_layers = input_layers
         self._output_layers = output_layers
-        self._message_handler = message_handler
-        self._settings = settings
+
         self._feature_input_type = feature_input_type
         self._input_feature_ids = input_feature_ids
         self._input_features_layer_key = input_features_layer_key
 
+        self._message_handler = message_handler
+        self._settings = settings
+
         self.workspace_id = workspace_id
         self.toolbox_epsg = toolbox_epsg
 
-    @property
-    def input_features_defined(self) -> bool:
+    def buffer(
+        self,
+        features: list[ToolboxFeature],
+        distance: float,
+        unit: str = "meters",
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
 
-        if self._feature_input_type in ("multi", "single"):
-            return self._input_feature_ids is not None and len(self._input_feature_ids) > 0
+        return self._gis.buffer(
+            features=features,
+            distance=distance,
+            unit=unit,
+            keep_attributes=keep_attributes,
+        )
 
-        return False
+    def dissolve_shared_edges(
+        self,
+        features: list[ToolboxFeature],
+        min_shared_edge_length: float = 0.0,
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
 
-    def get_input_features(self, actions: list[FeatureActionBase] | None = None) -> list[ToolboxFeature] | None:
+        return self._gis.dissolve_shared_edges(
+            features=features,
+            min_shared_edge_length=min_shared_edge_length,
+            keep_attributes=keep_attributes,
+        )
+
+    def clip_polygons(
+        self,
+        features_to_clip: list[ToolboxFeature],
+        clip_mask: list[ToolboxFeature],
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
+
+        return self._gis.clip_polygons(
+            features_to_clip=features_to_clip,
+            clip_mask=clip_mask,
+            keep_attributes=keep_attributes,
+        )
+
+    def get_input_features(self, return_centroid=False) -> list[ToolboxFeature] | None:
 
         if self._feature_input_type in ("multi", "single"):
 
@@ -68,7 +109,7 @@ class ToolContext:
 
             input_features = input_layer.get_features(
                 where=input_layer_where,
-                return_centroid=True,
+                return_centroid=return_centroid,
             )
 
             if input_features is None:
@@ -92,30 +133,23 @@ class ToolContext:
     def get_setting(self, name: str) -> SettingValueType | None:
         return self._settings.get(name, None)
 
-    def get_workspace_feature(self) -> ToolboxFeature | None:
+    def get_workspace_feature(self, return_centroid=True) -> ToolboxFeature | None:
 
-        if self._workspace_feature is None:
-            self._message_handler.error("Workspace feature is None.")
+        self._message_handler.info("Retrieving workspace feature...")
+
+        workspace_feature = self._workspace_layer.get_single_feature(
+            where=f"{self._workspace_globalid_field_name} = '{self.workspace_id}'",
+            required_epsg=self.toolbox_epsg,
+            return_centroid=return_centroid,
+        )
+
+        self._message_handler.info("Workspace feature retrieval complete.")
+
+        if workspace_feature is None:
+            self._message_handler.error(f"Failed to retrieve workspace feature for ID {self.workspace_id}.")
             return None
 
-        if not self._workspace_feature.contains("globalid"):
-            self._message_handler.error("Workspace feature does not contain 'globalid' attribute.")
-            return None
-
-        if self._workspace_feature["globalid"] != self.workspace_id:
-            self._message_handler.error(
-                f"Workspace feature globalid '{self._workspace_feature['globalid']}' "
-                f"does not match workspace_id '{self.workspace_id}'."
-            )
-            return None
-
-        if self._workspace_feature.epsg != self.toolbox_epsg:
-            self._message_handler.error(
-                f"Workspace feature EPSG {self._workspace_feature.epsg} does not match toolbox EPSG {self.toolbox_epsg}."
-            )
-            return None
-
-        return self._workspace_feature
+        return workspace_feature
 
     def get_output_layer(self, layer_name: str) -> OutputLayer | None:
 
@@ -228,7 +262,7 @@ class Tool:
         self.code = code
         self.input_layer_key = input_layer_key
         self.input_layer_globalid_field_name = input_layer_globalid_field_name
-        self.feature_input_type = feature_input_type
+        self.feature_input_type: FeatureInputType = feature_input_type
         self.action = action
 
     def __call__(

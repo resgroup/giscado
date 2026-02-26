@@ -11,9 +11,6 @@ from .definitions import (
 from .gis import (
     ToolboxFeatureCentroid,
     ToolboxFeature,
-    FeatureActionBase,
-    DissolveSharedEdgeAction,
-    BufferAction,
 )
 
 from .output import OutputLayer
@@ -41,9 +38,6 @@ __all__ = [
     "ToolboxFeature",
     "OutputLayer",
     "InputLayer",
-    "FeatureActionBase",
-    "DissolveSharedEdgeAction",
-    "BufferAction",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",
     "TOOLBOX_QUEUE_STATUS_COMPLETED",

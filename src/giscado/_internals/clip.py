@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+from arcgis.gis import GIS
+from arcgis.geometry.functions import intersect as esri_intersect
+from arcgis.geometry.functions import union as esri_union
+
+
+def clip_polygons(
+    features_to_clip: list[dict],
+    clip_mask: list[dict],
+    gis: GIS,
+    epsg: int,
+    keep_attributes: bool = True,
+) -> list[dict]:
+    """
+    Clip polygons by a polygon mask.
+
+    Equivalent to:
+        polygons ∩ (union of clip_mask)
+
+    Server-side geometry service implementation.
+    """
+
+    if not features_to_clip or not clip_mask:
+        return []
+
+    poly_geoms = [f["geometry"] for f in features_to_clip if f.get("geometry")]
+    mask_geoms = [f["geometry"] for f in clip_mask if f.get("geometry")]
+
+    if not poly_geoms or not mask_geoms:
+        return []
+
+    # union mask
+    mask_union = esri_union(
+        spatial_ref=str(epsg),
+        geometries=mask_geoms,
+        gis=gis,
+    )
+
+    # intersect polygons with mask
+    clipped = esri_intersect(
+        spatial_ref=epsg,
+        geometries=poly_geoms,
+        geometry=mask_union,
+        gis=gis,
+    )
+
+    out: list[dict] = []
+
+    for i, g in enumerate(clipped or []):
+        if not g:
+            continue
+        if isinstance(g, dict) and not g.get("rings"):
+            continue
+
+        attrs = deepcopy(features_to_clip[i].get("attributes", {})) if keep_attributes else {}
+
+        out.append({"geometry": g, "attributes": attrs})
+
+    return out

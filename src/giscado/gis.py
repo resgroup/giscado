@@ -5,12 +5,13 @@ import re
 from typing import Any
 
 from arcgis.gis import GIS, Item
-from arcgis.features import FeatureLayer, FeatureLayerCollection, Table, Feature
+from arcgis.features import FeatureLayer, FeatureLayerCollection, Table
 
 from .definitions import GeometryDefinition
 
 from ._internals.dissolve import dissolve_shared_edges
 from ._internals.buffer import buffer
+from ._internals.clip import clip_polygons
 
 
 def _check_schema_change_success(result) -> bool:
@@ -97,92 +98,6 @@ def _update_feature(
         return True
     else:
         return False
-
-
-class FeatureActionBase:
-    def __call__(
-        self,
-        features: list[Feature],
-        gis: GIS,
-        epsg: int,
-    ) -> list[Feature]:
-
-        raise NotImplementedError("FeatureActionBase is an abstract base class. Implement __call__ in a subclass.")
-
-
-class DissolveSharedEdgeAction(FeatureActionBase):
-
-    def __init__(
-        self,
-        min_shared_edge_length: float = 0.0,
-        keep_attributes: bool = True,
-    ) -> None:
-
-        if min_shared_edge_length < 0:
-            raise ValueError("min_shared_edge_length must be non-negative.")
-
-        if not isinstance(keep_attributes, bool):
-            raise ValueError("keep_attributes must be a boolean.")
-
-        self.min_shared_edge_length = min_shared_edge_length
-        self.keep_attributes = keep_attributes
-
-    def __call__(
-        self,
-        features: list[Feature],
-        gis: GIS,
-        epsg: int,
-    ) -> list[Feature]:
-
-        return dissolve_shared_edges(
-            features=features,
-            gis=gis,
-            epsg=epsg,
-            min_shared_edge_length=self.min_shared_edge_length,
-            keep_attributes=self.keep_attributes,
-        )
-
-
-class BufferAction(FeatureActionBase):
-
-    def __init__(
-        self,
-        distance: float,
-        unit: str = "meters",
-        keep_attributes: bool = True,
-    ) -> None:
-
-        if not isinstance(distance, (int, float)):
-            raise ValueError("Buffer distance must be a number.")
-
-        if distance < 0:
-            raise ValueError("Buffer distance must be non-negative.")
-
-        if unit not in ("meters", "feet", "kilometers", "miles"):
-            raise ValueError("Buffer unit must be one of: 'meters', 'feet', 'kilometers', 'miles'.")
-
-        if not isinstance(keep_attributes, bool):
-            raise ValueError("keep_attributes must be a boolean.")
-
-        self.distance = distance
-        self.unit = unit
-        self.keep_attributes = keep_attributes
-
-    def __call__(
-        self,
-        features: list[Feature],
-        gis: GIS,
-        epsg: int,
-    ) -> list[Feature]:
-
-        return buffer(
-            features=features,
-            gis=gis,
-            epsg=epsg,
-            distance=self.distance,
-            unit=self.unit,
-            keep_attributes=self.keep_attributes,
-        )
 
 
 class ToolboxFeatureService:
@@ -690,7 +605,6 @@ class ToolboxLayer:
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
-        actions: list[FeatureActionBase] | None = None,
     ) -> list[ToolboxFeature] | None:
 
         if required_epsg is not None and not isinstance(required_epsg, int):
@@ -732,19 +646,7 @@ class ToolboxLayer:
         if not result.features:
             return []
 
-        features: list[Feature] = result.features
-
-        if actions:
-
-            for action in actions:
-
-                features = action(
-                    features=features,
-                    epsg=required_epsg,
-                    gis=self._gis._gis,
-                )
-
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in features]
+        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
 
     def get_single_feature(
         self,
@@ -970,6 +872,77 @@ class ToolboxGIS:
             use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
         )
 
+    def buffer(
+        self,
+        features: list[ToolboxFeature],
+        distance: float,
+        unit: str = "meters",
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
+
+        epsgs = set(feature.epsg for feature in features)
+
+        if len(epsgs) > 1:
+            logging.error("All features must have the same EPSG code to perform buffer operation.")
+            return None
+
+        results = buffer(
+            features=[feature.to_dict() for feature in features],
+            gis=self._gis,
+            epsg=epsgs.pop(),
+            distance=distance,
+            unit=unit,
+            keep_attributes=keep_attributes,
+        )
+
+        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+
+    def dissolve_shared_edges(
+        self,
+        features: list[ToolboxFeature],
+        min_shared_edge_length: float = 0.0,
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
+
+        epsgs = set(feature.epsg for feature in features)
+
+        if len(epsgs) > 1:
+            logging.error("All features must have the same EPSG code to perform dissolve shared edges operation.")
+            return None
+
+        results = dissolve_shared_edges(
+            features=[feature.to_dict() for feature in features],
+            gis=self._gis,
+            epsg=epsgs.pop(),
+            min_shared_edge_length=min_shared_edge_length,
+            keep_attributes=keep_attributes,
+        )
+
+        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+
+    def clip_polygons(
+        self,
+        features_to_clip: list[ToolboxFeature],
+        clip_mask: list[ToolboxFeature],
+        keep_attributes: bool = True,
+    ) -> list[ToolboxFeature] | None:
+
+        epsgs = set(feature.epsg for feature in features_to_clip + clip_mask)
+
+        if len(epsgs) > 1:
+            logging.error("All features must have the same EPSG code to perform clip operation.")
+            return None
+
+        results = clip_polygons(
+            features_to_clip=[feature.to_dict() for feature in features_to_clip],
+            clip_mask=[feature.to_dict() for feature in clip_mask],
+            gis=self._gis,
+            epsg=epsgs.pop(),
+            keep_attributes=keep_attributes,
+        )
+
+        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+
     @staticmethod
     def verify_attribute_value(
         value: Any,
@@ -982,7 +955,8 @@ class ToolboxGIS:
         if not isinstance(value, (str, int, float, datetime, date, bool)):
 
             logging.error(
-                f"Attribute has invalid value type: {type(value)}. Only complex types like dict or list are allowed for table attributes."
+                f"Attribute has invalid value type: {type(value)}. "
+                f"Only complex types like dict or list are allowed for table attributes."
             )
             return False
 
@@ -995,7 +969,8 @@ class ToolboxGIS:
 
         if isinstance(name, str) and re.search(r"[^a-zA-Z0-9_]", name):
             logging.error(
-                f"Attribute has invalid value: {name}. Only letters, numbers, and underscores are allowed in table attribute names."
+                f"Attribute has invalid value: {name}. Only letters, numbers, "
+                f"and underscores are allowed in table attribute names."
             )
             return False
         return True

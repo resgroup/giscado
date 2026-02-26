@@ -7,8 +7,6 @@ from giscado import (
     FieldDefinition,
     ToolContext,
     GeometryDefinition,
-    BufferAction,
-    DissolveSharedEdgeAction,
 )
 
 
@@ -16,7 +14,9 @@ def hello_action(context: ToolContext) -> bool:
 
     context.info("Hello from the Hello Tool!")
 
-    if not context.input_features_defined:
+    input_features = context.get_input_features(return_centroid=True)
+
+    if not input_features:
         context.error("No input features provided.")
         return False
 
@@ -45,8 +45,6 @@ def hello_action(context: ToolContext) -> bool:
     #         ),
     #     ],
     # )
-
-    input_features = context.get_input_features()
 
     if input_features is None:
         context.error("Failed to retrieve input features.")

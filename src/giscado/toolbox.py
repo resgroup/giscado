@@ -337,20 +337,6 @@ class ToolboxBase:
                 workspace_id=workspace_id,
             )
 
-            logging.info("Retrieving workspace feature...")
-
-            workspace_feature = workspace_layer.get_single_feature(
-                where=f"globalid = '{workspace_id}'",
-                required_epsg=self.epsg_code,
-            )
-
-            logging.info("Workspace feature retrieval complete.")
-
-            if workspace_feature is None:
-                logging.error(f"Failed to retrieve workspace feature for ID {workspace_id}.")
-                self._fail(queue_table, row)
-                continue
-
             output_layers_with_context: dict[str, OutputLayer] = {
                 name: OutputLayer(
                     gis=self._gis,
@@ -376,9 +362,11 @@ class ToolboxBase:
             try:
                 success = tool(
                     ToolContext(
+                        gis=self._gis,
                         workspace_id=workspace_id,
                         toolbox_epsg=self.epsg_code,
-                        workspace_feature=workspace_feature,
+                        workspace_layer=workspace_layer,
+                        workspace_globalid_field_name=self.workspace_globalid_field_name,
                         input_feature_ids=input_feature_ids,
                         feature_input_type=tool.feature_input_type,
                         input_features_layer_key=tool.input_layer_key,

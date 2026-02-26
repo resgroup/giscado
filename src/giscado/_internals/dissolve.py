@@ -9,12 +9,12 @@ from arcgis.geometry.functions import union as esri_union
 
 
 def dissolve_shared_edges(
-    features: list[Feature],
+    features: list[dict],
     gis: GIS,
     epsg: int,
     min_shared_edge_length: float = 0.0,
     keep_attributes: bool = True,
-) -> list[Feature]:
+) -> list[dict]:
     """
     Dissolve polygons into connected components where polygons share an EDGE
     (shared boundary length > min_shared_edge_length). Corner-touch will NOT dissolve.
@@ -29,7 +29,7 @@ def dissolve_shared_edges(
     except Exception as e:
         raise RuntimeError("dissolve_shared_edges requires shapely (pip install shapely)") from e
 
-    geoms: list[Any] = [f.geometry for f in features]
+    geoms: list[Any] = [f["geometry"] for f in features]
     shp = [shp_shape(g) for g in geoms]
 
     tree = STRtree(shp)
@@ -71,14 +71,14 @@ def dissolve_shared_edges(
                     comp.append(v)
         comps.append(comp)
 
-    out: list[Feature] = []
+    out: list[dict] = []
     for comp in comps:
         merged_geom = esri_union(
             geometries=[geoms[k] for k in comp],
             spatial_ref=str(epsg),
             gis=gis,
         )
-        attrs = deepcopy(features[comp[0]].attributes) if keep_attributes else {}
-        out.append(Feature(geometry=merged_geom, attributes=attrs))
+        attrs = deepcopy(features[comp[0]].get("attributes", {})) if keep_attributes else {}
+        out.append({"geometry": merged_geom, "attributes": attrs})
 
     return out
