@@ -723,7 +723,11 @@ class ToolboxLayer:
             logging.error("No features found in query result.")
             return None
 
-        print(output_features)
+        for f in output_features:
+            if "geometry" in f and f["geometry"] is not None:
+                f["geometry"]["spatialReference"] = {
+                    "wkid": required_epsg,
+                }
 
         return [ToolboxFeature(data=f, read_only=read_only) for f in output_features]
 
