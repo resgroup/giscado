@@ -30,11 +30,20 @@ def dissolve_shared_edges(
     logging.info(f"Shapely imported: {shapely.__version__}.")
 
     shp: list[Any] = []
+    geoms: list[Geometry] = []
 
     for i, feature in enumerate(features):
+        try:
+            geom = Geometry(feature.get("geometry"))
+            geoms.append(geom)
+        except Exception as e:
+            logging.error(f"Feature {i} failed ESRI geometry creation: {e}")
+            return None
+
+    for i, geom in enumerate(geoms):
 
         try:
-            s = Geometry(feature.get("geometry")).as_shapely
+            s = geom.as_shapely
         except Exception as e:
             logging.error(f"Feature {i} failed ESRI→shapely conversion: {e}")
             return None
@@ -55,7 +64,7 @@ def dissolve_shared_edges(
 
     logging.info("Building spatial index.")
     tree = STRtree(shp)
-    idx = {id(g): i for i, g in enumerate(shp)}
+    # idx = {id(g): i for i, g in enumerate(shp)}
 
     def shares_edge(a, b) -> bool:
         aa = a if a.is_valid else a.buffer(0)
@@ -85,7 +94,7 @@ def dissolve_shared_edges(
                 adj[i].append(j)
                 adj[j].append(i)
 
-    # connected components
+    logging.info("Finding connected components.")
     seen = [False] * n
     comps: list[list[int]] = []
 
@@ -104,6 +113,7 @@ def dissolve_shared_edges(
                     comp.append(v)
         comps.append(comp)
 
+    logging.info(f"Found {len(comps)} connected components. Merging geometries.")
     out: list[dict] = []
     for comp in comps:
         merged_geom = esri_union(
