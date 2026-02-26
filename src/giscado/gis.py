@@ -708,6 +708,7 @@ class ToolboxLayer:
         logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
 
         result = self._feature_layer.query(
+            where="1=1",
             geometry=extent,
             geometry_type="esriGeometryEnvelope",
             spatial_rel="esriSpatialRelIntersects",
