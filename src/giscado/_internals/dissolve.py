@@ -27,6 +27,9 @@ def dissolve_shared_edges(
     if not features:
         return []
 
+    if len(features) == 1:
+        return features
+
     logging.info(f"Shapely imported: {shapely.__version__}.")
 
     shp: list[Any] = []
