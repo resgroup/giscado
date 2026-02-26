@@ -713,7 +713,7 @@ class ToolboxLayer:
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
-            use_tile_mode=True,
+            use_tile_mode=False,
             quantization_tolerance=5.0,  # adjust as needed for performance/accuracy
         )
 
@@ -722,6 +722,8 @@ class ToolboxLayer:
         if output_features is None:
             logging.error("No features found in query result.")
             return None
+
+        print(output_features)
 
         return [ToolboxFeature(data=f, read_only=read_only) for f in output_features]
 
