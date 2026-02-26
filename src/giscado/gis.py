@@ -705,6 +705,8 @@ class ToolboxLayer:
 
         extent = self._polygon_extent(geometry)
 
+        logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
+
         result = self._feature_layer.query(
             geometry=extent,
             geometry_type="esriGeometryEnvelope",
