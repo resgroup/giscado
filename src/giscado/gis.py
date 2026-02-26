@@ -1077,6 +1077,11 @@ class ToolboxGIS:
             )
             return None
 
+        logging.info(
+            f"Dissolving shared edges for {len(features)} features "
+            f"with min_shared_edge_length={min_shared_edge_length} and keep_attributes={keep_attributes}."
+        )
+
         results = dissolve_shared_edges(
             features=[feature.to_dict() for feature in features],
             gis=self._gis,
