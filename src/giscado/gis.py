@@ -662,9 +662,9 @@ class ToolboxLayer:
             logging.error("Input feature is required to query for nearby features.")
             return None
 
-        if feature.geometry_definition != "polygon":
+        if feature.geometry_definition.geometry_type != "polygon":
             logging.error(
-                "Input feature must be polygon geometry to query " f"for nearby features {feature.geometry_definition}."
+                f"Input feature must be polygon geometry to query for nearby features. geometry='{feature.geometry_definition}'."
             )
             return None
 
