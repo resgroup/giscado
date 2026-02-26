@@ -11,6 +11,7 @@ import shapely
 from shapely.geometry import shape as shp_shape
 from shapely.strtree import STRtree
 
+
 def dissolve_shared_edges(
     features: list[dict],
     gis: GIS,
@@ -35,7 +36,7 @@ def dissolve_shared_edges(
         try:
             s = Geometry(feature.get("geometry")).as_shapely
         except Exception as e:
-            logging.error(f"Feature {i} failed ESRI→shapely conversion") from e
+            logging.error(f"Feature {i} failed ESRI→shapely conversion: {e}")
             return None
 
         if s is None:
