@@ -28,9 +28,7 @@ def clip_polygons(
         logging.info("No features to clip or no clip mask provided.")
         return None
 
-    logging.info(
-        f"Clipping {len(features_to_clip)} features with a clip mask of {len(clip_mask)} features."
-    )
+    logging.info(f"Clipping {len(features_to_clip)} features with a clip mask of {len(clip_mask)} features.")
 
     poly_geoms = [f["geometry"] for f in features_to_clip if f.get("geometry")]
     mask_geoms = [f["geometry"] for f in clip_mask if f.get("geometry")]
@@ -39,6 +37,7 @@ def clip_polygons(
         return []
 
     # union mask
+    logging.info("Unioning clip mask geometries.")
     mask_union = esri_union(
         spatial_ref=str(epsg),
         geometries=mask_geoms,
@@ -46,6 +45,7 @@ def clip_polygons(
     )
 
     # intersect polygons with mask
+    logging.info("Intersecting features with unioned clip mask.")
     clipped = esri_intersect(
         spatial_ref=epsg,
         geometries=poly_geoms,
@@ -53,6 +53,7 @@ def clip_polygons(
         gis=gis,
     )
 
+    logging.info(f"Clipping complete. {len(clipped) if clipped else 0} features returned after clipping.")
     out: list[dict] = []
 
     for i, g in enumerate(clipped or []):
@@ -61,12 +62,10 @@ def clip_polygons(
         if isinstance(g, dict) and not g.get("rings"):
             continue
 
-        attrs = (
-            deepcopy(features_to_clip[i].get("attributes", {}))
-            if keep_attributes
-            else {}
-        )
+        attrs = deepcopy(features_to_clip[i].get("attributes", {})) if keep_attributes else {}
 
         out.append({"geometry": g, "attributes": attrs})
+
+    logging.info(f"Returning {len(out)} clipped features.")
 
     return out
