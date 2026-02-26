@@ -28,23 +28,24 @@ def hello_action(context: ToolContext) -> bool:
 
     all_success = True
 
-    # input_features = context.get_input_features(
-    #     actions=[
-    #         BufferAction(
-    #             distance=10,
-    #             unit="meters",
-    #         ),
-    #     ],
-    # )
-
-    # input_features = context.get_input_features(
-    #     actions=[
-    #         DissolveSharedEdgeAction(
-    #             min_shared_edge_length=10,
-    #             keep_attributes=True,
-    #         ),
-    #     ],
-    # )
+    # TEST QUERY WITHIN DISTANCE
+    #
+    # workspace_feature = context.get_workspace_feature()
+    #
+    # input_layer = context.get_input_layer("hello_input")
+    #
+    # if input_layer is not None:
+    #
+    #     nearby_features = input_layer.get_features_within_distance(
+    #         feature=workspace_feature,
+    #         distance=100,
+    #         unit="meters",
+    #         out_fields=["*"],
+    #         return_geometry=False,
+    #         return_centroid=False,
+    #     )
+    #
+    #     context.info(f"Found {len(nearby_features) if nearby_features else 0} nearby features.")
 
     if input_features is None:
         context.error("Failed to retrieve input features.")

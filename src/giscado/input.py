@@ -65,3 +65,25 @@ class InputLayer:
             return_centroid=return_centroid,
             return_geometry=True,
         )
+
+    def get_features_within_distance(
+        self,
+        feature: ToolboxFeature,
+        distance: float,
+        unit: str = "meters",
+        out_fields: list[str] = ["*"],
+        return_geometry: bool = True,
+        return_centroid: bool = False,
+        read_only: bool = True,
+    ) -> list[ToolboxFeature] | None:
+
+        return self._layer.get_features_within_distance(
+            required_epsg=self.toolbox_epsg,
+            feature=feature,
+            distance=distance,
+            unit=unit,
+            out_fields=out_fields,
+            return_geometry=return_geometry,
+            return_centroid=return_centroid,
+            read_only=read_only,
+        )
