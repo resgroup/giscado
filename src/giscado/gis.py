@@ -691,16 +691,25 @@ class ToolboxLayer:
                 f"Layer EPSG: {self.epsg}, Feature EPSG: {feature.epsg}, Required EPSG: {required_epsg}"
             )
 
-        print(geometry)
-        print(geometry_type)
+        # print(geometry)
+        # print(geometry_type)
+
+        # result = self._feature_layer.query(
+        #     geometry=geometry,
+        #     geometry_type=geometry_type,
+        #     spatial_rel="esriSpatialRelIntersects",
+        #     return_geometry=return_geometry,
+        #     return_centroid=return_centroid,
+        #     out_fields=out_fields,
+        # )
+
+        extent = self._polygon_extent(geometry)
 
         result = self._feature_layer.query(
-            geometry=geometry,
-            geometry_type=geometry_type,
+            geometry=extent,
+            geometry_type="esriGeometryEnvelope",
             spatial_rel="esriSpatialRelIntersects",
-            return_geometry=return_geometry,
-            return_centroid=return_centroid,
-            out_fields=out_fields,
+            out_fields="OBJECTID",
         )
 
         if result is None:
@@ -711,6 +720,22 @@ class ToolboxLayer:
             return []
 
         return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+
+    def _polygon_extent(self, geom: dict) -> dict:
+        # geom is your {"rings": ..., "spatialReference": ...}
+        xs, ys = [], []
+        for ring in geom["rings"]:
+            for x, y in ring:
+                xs.append(x)
+                ys.append(y)
+        sr = geom.get("spatialReference", {})
+        return {
+            "xmin": min(xs),
+            "ymin": min(ys),
+            "xmax": max(xs),
+            "ymax": max(ys),
+            "spatialReference": sr,
+        }
 
     def get_single_feature(
         self,
