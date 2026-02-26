@@ -7,6 +7,9 @@ from arcgis.geometry import Geometry
 from arcgis.geometry.functions import union as esri_union
 import logging
 
+import shapely
+from shapely.geometry import shape as shp_shape
+from shapely.strtree import STRtree
 
 def dissolve_shared_edges(
     features: list[dict],
@@ -23,16 +26,7 @@ def dissolve_shared_edges(
     if not features:
         return []
 
-    logging.info("Importing shapely.")
-
-    try:
-        import shapely
-        from shapely.geometry import shape as shp_shape
-        from shapely.strtree import STRtree
-    except Exception as e:
-        raise RuntimeError("dissolve_shared_edges requires shapely (pip install shapely)") from e
-
-    logging.info(f"Shapely imported: {shapely}.")
+    logging.info(f"Shapely imported: {shapely.__version__}.")
 
     shp: list[Any] = []
 
