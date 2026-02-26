@@ -648,31 +648,24 @@ class ToolboxLayer:
 
         return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
 
-    def get_features_within_distance(
+    def get_features_within(
         self,
         required_epsg: int,
         feature: ToolboxFeature,
-        distance: float,
-        unit: str = "meters",
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        unit_mapping = {
-            "m": "esriSRUnit_Meter",
-            "meters": "esriSRUnit_Meter",
-            "km": "esriSRUnit_Kilometer",
-            "kilometers": "esriSRUnit_Kilometer",
-        }
-
-        if unit not in unit_mapping:
-            logging.error(f"Invalid unit for distance. Must be one of: {', '.join(unit_mapping.keys())}.")
-            return None
-
         if not feature:
             logging.error("Input feature is required to query for nearby features.")
+            return None
+
+        if feature.geometry_definition != "polygon":
+            logging.error(
+                "Input feature must be polygon geometry to query " f"for nearby features {feature.geometry_definition}."
+            )
             return None
 
         feature_dict = feature.to_dict()
@@ -683,8 +676,6 @@ class ToolboxLayer:
 
         geometry = feature_dict["geometry"]
         geometry_type = feature.geometry_definition.to_esri_type()
-
-        unit = unit.lower()
 
         if self.epsg is None or required_epsg is None or feature.epsg is None:
             logging.error("EPSG code is required for both input feature, workspace layer and required_epsg.")
@@ -702,15 +693,11 @@ class ToolboxLayer:
 
         print(geometry)
         print(geometry_type)
-        print(distance)
-        print(unit_mapping[unit])
 
         result = self._feature_layer.query(
             geometry=geometry,
             geometry_type=geometry_type,
             spatial_rel="esriSpatialRelIntersects",
-            distance=distance,
-            units=unit_mapping[unit],
             return_geometry=return_geometry,
             return_centroid=return_centroid,
             out_fields=out_fields,
