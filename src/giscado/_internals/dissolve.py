@@ -66,11 +66,21 @@ def dissolve_shared_edges(
     n = len(shp)
     adj: list[list[int]] = [[] for _ in range(n)]
 
+    # for i, gi in enumerate(shp):
+    #     for cand in tree.query(gi):
+    #         j = idx[id(cand)]
+    #         if j <= i:
+    #             continue
+    #         if shares_edge(gi, cand):
+    #             adj[i].append(j)
+    #             adj[j].append(i)
+
     for i, gi in enumerate(shp):
-        for cand in tree.query(gi):
-            j = idx[id(cand)]
+        hits = tree.query(gi)
+        for j in hits:
             if j <= i:
                 continue
+            cand = shp[j]
             if shares_edge(gi, cand):
                 adj[i].append(j)
                 adj[j].append(i)
