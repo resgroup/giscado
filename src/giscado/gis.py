@@ -717,9 +717,13 @@ class ToolboxLayer:
             quantization_tolerance=5.0,  # adjust as needed for performance/accuracy
         )
 
-        print(data)
+        output_features = data.get("features")
 
-        raise Exception("stop")
+        if output_features is None:
+            logging.error("No features found in query result.")
+            return None
+
+        return [ToolboxFeature(data=f, read_only=read_only) for f in output_features]
 
         # result = self._feature_layer.query(
         #     where="1=1",
