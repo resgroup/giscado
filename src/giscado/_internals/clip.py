@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import logging
 
 from arcgis.gis import GIS
 from arcgis.geometry.functions import intersect as esri_intersect
@@ -13,7 +14,7 @@ def clip_polygons(
     gis: GIS,
     epsg: int,
     keep_attributes: bool = True,
-) -> list[dict]:
+) -> list[dict] | None:
     """
     Clip polygons by a polygon mask.
 
@@ -24,7 +25,12 @@ def clip_polygons(
     """
 
     if not features_to_clip or not clip_mask:
-        return []
+        logging.info("No features to clip or no clip mask provided.")
+        return None
+
+    logging.info(
+        f"Clipping {len(features_to_clip)} features with a clip mask of {len(clip_mask)} features."
+    )
 
     poly_geoms = [f["geometry"] for f in features_to_clip if f.get("geometry")]
     mask_geoms = [f["geometry"] for f in clip_mask if f.get("geometry")]
@@ -55,7 +61,11 @@ def clip_polygons(
         if isinstance(g, dict) and not g.get("rings"):
             continue
 
-        attrs = deepcopy(features_to_clip[i].get("attributes", {})) if keep_attributes else {}
+        attrs = (
+            deepcopy(features_to_clip[i].get("attributes", {}))
+            if keep_attributes
+            else {}
+        )
 
         out.append({"geometry": g, "attributes": attrs})
 
