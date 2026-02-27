@@ -135,18 +135,18 @@ class ToolContext:
 
     def get_workspace_feature(
         self,
-        requied_epsg: int | None = None,
+        required_epsg: int | None = None,
         return_centroid=True,
     ) -> ToolboxFeature | None:
 
         self._message_handler.info("Retrieving workspace feature...")
 
-        if requied_epsg is None:
-            requied_epsg = self.toolbox_epsg
+        if required_epsg is None:
+            required_epsg = self.toolbox_epsg
 
         workspace_feature = self._workspace_layer.get_single_feature(
             where=f"{self._workspace_globalid_field_name} = '{self.workspace_id}'",
-            required_epsg=requied_epsg,
+            required_epsg=required_epsg,
             return_centroid=return_centroid,
         )
 
