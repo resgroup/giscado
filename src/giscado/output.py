@@ -45,7 +45,9 @@ class OutputLayer:
             raise ValueError("EPSG must be an integer.")
 
         if layer.epsg is not None and layer.epsg != toolbox_epsg:
-            raise ValueError(f"Output Layer EPSG {layer.epsg} does not match Toolbox EPSG {toolbox_epsg}.")
+            raise ValueError(
+                f"Output Layer EPSG {layer.epsg} does not match Toolbox EPSG {toolbox_epsg}."
+            )
 
         self.workspace_id = workspace_id
         self.toolbox_epsg = toolbox_epsg
@@ -66,32 +68,39 @@ class OutputLayer:
             return False
 
         if not feature.contains("workspace_id"):
-            self._message_handler.error("Feature must contain 'workspace_id' attribute.")
+            self._message_handler.error(
+                "Feature must contain 'workspace_id' attribute."
+            )
             return False
 
         workspace_id = feature["workspace_id"]
 
         if workspace_id != self.workspace_id:
             self._message_handler.error(
-                f"Feature workspace_id '{workspace_id}' does not match " f"OutputLayer workspace_id '{self.workspace_id}'."
+                f"Feature workspace_id '{workspace_id}' does not match "
+                f"OutputLayer workspace_id '{self.workspace_id}'."
             )
             return False
 
         return self._layer.update_feature(feature)
 
-    def get_features(self) -> list[ToolboxFeature] | None:
+    def get_features(
+        self, required_epsg: int | None = None
+    ) -> list[ToolboxFeature] | None:
 
         return self._layer.get_features(
             where=self._where_workspace(),
-            required_epsg=self.toolbox_epsg,
+            required_epsg=self.toolbox_epsg if required_epsg is None else required_epsg,
             read_only=False,
         )
 
-    def get_single_feature(self) -> ToolboxFeature | None:
+    def get_single_feature(
+        self, required_epsg: int | None = None
+    ) -> ToolboxFeature | None:
 
         return self._layer.get_single_feature(
             where=self._where_workspace(),
-            required_epsg=self.toolbox_epsg,
+            required_epsg=self.toolbox_epsg if required_epsg is None else required_epsg,
             read_only=False,
         )
 
@@ -130,7 +139,9 @@ class OutputLayer:
 
         # check feature EPSG
         if feature.epsg != self.toolbox_epsg:
-            self._message_handler.error(f"Feature EPSG {feature.epsg} does not match Toolbox EPSG {self.toolbox_epsg}.")
+            self._message_handler.error(
+                f"Feature EPSG {feature.epsg} does not match Toolbox EPSG {self.toolbox_epsg}."
+            )
             return False
 
         if feature.contains("workspace_id"):
@@ -217,8 +228,14 @@ class OutputLayer:
                 return None
 
             for j, coord in enumerate(ring):
-                if not isinstance(coord, list) or len(coord) != 2 or not all(isinstance(v, (int, float)) for v in coord):
-                    self._message_handler.error(f"ring[{i}][{j}] must be a list of two numbers [x, y]")
+                if (
+                    not isinstance(coord, list)
+                    or len(coord) != 2
+                    or not all(isinstance(v, (int, float)) for v in coord)
+                ):
+                    self._message_handler.error(
+                        f"ring[{i}][{j}] must be a list of two numbers [x, y]"
+                    )
                     return None
 
         return ToolboxFeature.from_dict(
@@ -259,8 +276,14 @@ class OutputLayer:
                 return None
 
             for j, coord in enumerate(path):
-                if not isinstance(coord, list) or len(coord) != 2 or not all(isinstance(v, (int, float)) for v in coord):
-                    self._message_handler.error(f"path[{i}][{j}] must be a list of two numbers [x, y]")
+                if (
+                    not isinstance(coord, list)
+                    or len(coord) != 2
+                    or not all(isinstance(v, (int, float)) for v in coord)
+                ):
+                    self._message_handler.error(
+                        f"path[{i}][{j}] must be a list of two numbers [x, y]"
+                    )
                     return None
 
         return ToolboxFeature.from_dict(

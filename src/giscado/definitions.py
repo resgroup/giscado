@@ -81,10 +81,13 @@ class GeometryDefinition:
 
     def __eq__(self, other: object) -> bool:
 
-        if not isinstance(other, GeometryDefinition):
-            return False
+        if isinstance(other, str):
+            return self.geometry_type == other
 
-        return self.geometry_type == other.geometry_type
+        if isinstance(other, GeometryDefinition):
+            return self.geometry_type == other.geometry_type
+
+        return False
 
     @classmethod
     def infer(cls, geometry: dict) -> "GeometryDefinition":
