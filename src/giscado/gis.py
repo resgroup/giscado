@@ -387,9 +387,18 @@ class ToolboxFeature:
             logging.error("Polygon geometry does not have 'rings' property.")
             return None
 
+        def close_ring(ring):
+            if not ring or len(ring) < 4:
+                return ring
+            first = ring[0]
+            last = ring[-1]
+            if first[0] != last[0] or first[1] != last[1]:
+                ring = ring + [first]
+            return ring
+
         geojson_geometry = {
             "type": "Polygon",
-            "coordinates": rings,
+            "coordinates": [close_ring(ring) for ring in rings],
         }
 
         return {
