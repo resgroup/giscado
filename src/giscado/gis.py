@@ -12,6 +12,7 @@ from .definitions import GeometryDefinition
 from ._internals.dissolve import dissolve_shared_edges
 from ._internals.buffer import buffer
 from ._internals.clip import clip_polygons
+from ._internals.conversion import esri_rings_to_geojson_geometry
 
 
 def _check_schema_change_success(result) -> bool:
@@ -382,24 +383,11 @@ class ToolboxFeature:
 
         esri_geometry = self._geometry
         rings = esri_geometry.get("rings", None)
-
         if rings is None:
             logging.error("Polygon geometry does not have 'rings' property.")
             return None
 
-        def close_ring(ring):
-            if not ring or len(ring) < 4:
-                return ring
-            first = ring[0]
-            last = ring[-1]
-            if first[0] != last[0] or first[1] != last[1]:
-                ring = ring + [first]
-            return ring
-
-        geojson_geometry = {
-            "type": "Polygon",
-            "coordinates": [close_ring(ring) for ring in rings],
-        }
+        geojson_geometry = esri_rings_to_geojson_geometry(esri_geometry)
 
         return {
             "type": "Feature",
