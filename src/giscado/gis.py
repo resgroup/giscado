@@ -12,7 +12,8 @@ from .definitions import GeometryDefinition
 from ._internals.dissolve import dissolve_shared_edges
 from ._internals.buffer import buffer
 from ._internals.clip import clip_polygons
-from ._internals.conversion import esri_rings_to_geojson_geometry
+from ._internals.to_geojson import esri_rings_to_geojson_geometry
+from ._internals.from_geojson import geojson_feature_to_esri_polygon
 
 
 def _check_schema_change_success(result) -> bool:
@@ -425,6 +426,37 @@ class ToolboxFeature:
         data = {
             "geometry": geometry,
             "attributes": attributes,
+        }
+
+        return cls(
+            data=data,
+            read_only=False,
+        )
+
+    @classmethod
+    def from_geojson(cls, epsg: int, geojson_feature: dict[str, Any]) -> "ToolboxFeature":
+
+        if not geojson_feature:
+            raise ValueError("GeoJSON feature dict is required.")
+
+        geometry = geojson_feature.get("geometry", None)
+        properties = geojson_feature.get("properties", None)
+
+        if geometry is None:
+            raise ValueError("GeoJSON feature must have a geometry.")
+
+        if properties is None:
+            raise ValueError("GeoJSON feature must have properties.")
+
+        esri_geometry = geojson_feature_to_esri_polygon(
+            feature=geojson_feature,
+            wkid=epsg,
+            outer_rings_cw=True,
+        )
+
+        data = {
+            "geometry": esri_geometry,
+            "attributes": properties,
         }
 
         return cls(
