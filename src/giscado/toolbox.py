@@ -91,33 +91,21 @@ class ToolboxBase:
             raise ValueError("Toolbox must define a queue_table_name.")
 
         if type(self) is ToolboxBase:
-            raise TypeError(
-                "ToolboxBase is a base class; subclass it to define tools/layers."
-            )
+            raise TypeError("ToolboxBase is a base class; subclass it to define tools/layers.")
 
         if len(self.tools) < 1:
             raise ValueError("Toolbox must define at least one tool.")
 
         if len(self.output_layers) < 1:
-            raise ValueError(
-                "Toolbox must define at least one output layer definition."
-            )
+            raise ValueError("Toolbox must define at least one output layer definition.")
 
         if not self._are_tool_codes_unique(self.tools):
             raise ValueError("Toolbox tool codes must be unique.")
 
-        if (
-            use_datum_transformation_lookup_table
-            and not datum_transformation_lookup_table_url
-        ):
-            raise ValueError(
-                "Datum transformation lookup table URL is required when using datum transformation lookup."
-            )
+        if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
+            raise ValueError("Datum transformation lookup table URL is required when using datum transformation lookup.")
 
-        if (
-            self.workspace_globalid_field_name is None
-            or self.workspace_globalid_field_name.strip() == ""
-        ):
+        if self.workspace_globalid_field_name is None or self.workspace_globalid_field_name.strip() == "":
             raise ValueError("Toolbox must define a workspace_globalid_field_name.")
 
         if not ToolboxGIS.verify_attribute_name(self.workspace_globalid_field_name):
@@ -175,13 +163,11 @@ class ToolboxBase:
                 value = setting_values[required_setting.name]
             else:
                 raise ValueError(
-                    f"Required setting '{required_setting.name}' is missing from settings."
+                    f"Required setting '{required_setting.name}' is missing from settings. Defined settings are {list(setting_values.keys())}."
                 )
 
             if not required_setting.verify_value(value):
-                raise ValueError(
-                    f"Setting '{required_setting.name}' has an invalid value: {value}"
-                )
+                raise ValueError(f"Setting '{required_setting.name}' has an invalid value: {value}")
 
     @staticmethod
     def _are_tool_codes_unique(tools: list[Tool]) -> bool:
@@ -279,18 +265,14 @@ class ToolboxBase:
         for layer_def in self.input_layers:
 
             if layer_def.key not in self.input_layer_urls:
-                raise ValueError(
-                    f"Input layer URL is required for input layer with key: {layer_def.key}"
-                )
+                raise ValueError(f"Input layer URL is required for input layer with key: {layer_def.key}")
 
             input_layers[layer_def.key] = self._gis.get_layer(
                 self.input_layer_urls[layer_def.key],
                 read_only=True,
             )
 
-            input_layer_globalid_field_names[layer_def.key] = (
-                layer_def.globalid_field_name
-            )
+            input_layer_globalid_field_names[layer_def.key] = layer_def.globalid_field_name
 
         logging.info("Retrieving output layers...")
         output_layers: dict[str, ToolboxLayer] = {}
@@ -298,9 +280,7 @@ class ToolboxBase:
         for output_layer_def in self.output_layers:
 
             if output_layer_def.name not in self._set_up_state.output_layer_urls:
-                raise ValueError(
-                    f"Output layer URL is required for output layer with name: {output_layer_def.name}"
-                )
+                raise ValueError(f"Output layer URL is required for output layer with name: {output_layer_def.name}")
 
             output_layers[output_layer_def.name] = self._gis.get_layer(
                 self._set_up_state.output_layer_urls[output_layer_def.name],
@@ -324,9 +304,7 @@ class ToolboxBase:
             tool = self._get_tool_by_code(tool_code)
 
             if tool is None:
-                logging.error(
-                    f"Queue Item {object_id}: Tool not found for code: {tool_code}. Skipping."
-                )
+                logging.error(f"Queue Item {object_id}: Tool not found for code: {tool_code}. Skipping.")
                 self._fail(queue_table, row)
                 continue
 
@@ -341,14 +319,10 @@ class ToolboxBase:
                 row,
             )
 
-            logging.info(
-                f"Input preparation complete: workspace_id={workspace_id}, input_feature_ids={input_feature_ids}"
-            )
+            logging.info(f"Input preparation complete: workspace_id={workspace_id}, input_feature_ids={input_feature_ids}")
 
             if not inputs_valid or workspace_id is None:
-                logging.error(
-                    f"Queue Item {object_id}: Invalid inputs for queue item: {validation_message}. Skipping."
-                )
+                logging.error(f"Queue Item {object_id}: Invalid inputs for queue item: {validation_message}. Skipping.")
                 self._fail(queue_table, row)
                 continue
 
@@ -405,25 +379,19 @@ class ToolboxBase:
                     )
                 )
             except Exception as e:
-                logging.error(
-                    f"Queue Item {object_id}: Exception during tool execution for tool code: {tool_code}: {e}"
-                )
+                logging.error(f"Queue Item {object_id}: Exception during tool execution for tool code: {tool_code}: {e}")
                 self._fail(queue_table, row)
                 continue
 
             if not success:
-                logging.error(
-                    f"Queue Item {object_id}: Tool execution failed for tool code: {tool_code}."
-                )
+                logging.error(f"Queue Item {object_id}: Tool execution failed for tool code: {tool_code}.")
                 self._fail(queue_table, row)
                 continue
 
             row["status_code"] = TOOLBOX_QUEUE_STATUS_COMPLETED
             queue_table.update_row(row)
 
-            logging.info(
-                f"Queue Item {object_id}: Tool execution completed successfully for tool code: {tool_code}."
-            )
+            logging.info(f"Queue Item {object_id}: Tool execution completed successfully for tool code: {tool_code}.")
 
     def add_queue_item(
         self,
@@ -443,9 +411,7 @@ class ToolboxBase:
         if queue_table is None:
             raise RuntimeError("Queue table is not initialized.")
 
-        logging.info(
-            f"Adding queue item: tool_code={tool_code}, workspace_id={workspace_id}"
-        )
+        logging.info(f"Adding queue item: tool_code={tool_code}, workspace_id={workspace_id}")
 
         success = queue_table.add_row(
             tool_code=tool_code,
@@ -483,9 +449,7 @@ class ToolboxBase:
 
         return True, "", workspace_id, input_feature_ids
 
-    def _feature_input_valid(
-        self, feature_input_type: str, input_feature_ids: list[str] | None
-    ) -> tuple[bool, str]:
+    def _feature_input_valid(self, feature_input_type: str, input_feature_ids: list[str] | None) -> tuple[bool, str]:
 
         feature_input_type = feature_input_type.lower().strip()
 
@@ -623,9 +587,7 @@ class _ToolBoxSetup:
             )
 
             if layer is None:
-                logging.warning(
-                    f"Output layer '{output_layer_def.name}' not found; toolbox is not fully set up."
-                )
+                logging.warning(f"Output layer '{output_layer_def.name}' not found; toolbox is not fully set up.")
                 return None
 
             output_layers_urls[output_layer_def.name] = layer.url
@@ -668,9 +630,7 @@ class _ToolBoxSetup:
                 logging.warning("Feature service sharing has failures.")
 
         else:
-            logging.info(
-                f"Feature service found: {feature_service.id} and {feature_service.name} and {feature_service.url}"
-            )
+            logging.info(f"Feature service found: {feature_service.id} and {feature_service.name} and {feature_service.url}")
 
             logging.info("Updating service metadata.")
             feature_service.update_metadata(
@@ -713,9 +673,7 @@ class _ToolBoxSetup:
                     output_layer_definition=output_layer_definition,
                 )
             else:
-                logging.info(
-                    f"{output_layer_definition.name} layer already exists; skipping addition."
-                )
+                logging.info(f"{output_layer_definition.name} layer already exists; skipping addition.")
 
             # if not layer.epsg_valid or layer.epsg is None:
             #     raise RuntimeError("Output layer does not have a valid EPSG code.")
@@ -761,9 +719,7 @@ class _ToolBoxSetup:
                 continue
 
             if tool.feature_input_type not in ("multi", "single", "none"):
-                raise ValueError(
-                    f"Tool '{tool.name}' has invalid feature_input_type: {tool.feature_input_type}"
-                )
+                raise ValueError(f"Tool '{tool.name}' has invalid feature_input_type: {tool.feature_input_type}")
 
             if tool.feature_input_type in ("multi", "single"):
                 if tool.input_layer_key is None:
@@ -782,9 +738,7 @@ class _ToolBoxSetup:
 
                 if not tool.input_layer_globalid_field_name:
 
-                    if not ToolboxGIS.verify_attribute_name(
-                        tool.input_layer_globalid_field_name
-                    ):
+                    if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
                         raise ValueError(
                             f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
                             f"{tool.input_layer_globalid_field_name}"
@@ -886,9 +840,7 @@ class _ToolBoxSetup:
 
         return queue_table
 
-    def _add_manifest_table(
-        self, feature_service: ToolboxFeatureService
-    ) -> ToolboxTable:
+    def _add_manifest_table(self, feature_service: ToolboxFeatureService) -> ToolboxTable:
         manifest_table = feature_service.add_table(
             {
                 "name": self.manifest_table_name,
