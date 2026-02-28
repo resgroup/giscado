@@ -225,7 +225,7 @@ class ToolboxBase:
         query_date = queued_before.strftime("%Y-%m-%d %H:%M:%S")
 
         rows = queue_table.query(
-            where=f"status_code={TOOLBOX_QUEUE_STATUS_PROCESSING} AND created_date < date '{query_date}'",
+            where=f"status_code={TOOLBOX_QUEUE_STATUS_PROCESSING} AND created_date < TIMESTAMP '{query_date}'",
         )
 
         if not rows:
