@@ -44,47 +44,6 @@ class ToolContext:
         self.workspace_id = workspace_id
         self.toolbox_epsg = toolbox_epsg
 
-    def buffer(
-        self,
-        features: list[ToolboxFeature],
-        distance: float,
-        unit: str = "meters",
-        keep_attributes: bool = True,
-    ) -> list[ToolboxFeature] | None:
-
-        return self._gis.buffer(
-            features=features,
-            distance=distance,
-            unit=unit,
-            keep_attributes=keep_attributes,
-        )
-
-    def dissolve_shared_edges(
-        self,
-        features: list[ToolboxFeature],
-        min_shared_edge_length: float = 0.0,
-        keep_attributes: bool = True,
-    ) -> list[ToolboxFeature] | None:
-
-        return self._gis.dissolve_shared_edges(
-            features=features,
-            min_shared_edge_length=min_shared_edge_length,
-            keep_attributes=keep_attributes,
-        )
-
-    def clip_polygons(
-        self,
-        features_to_clip: list[ToolboxFeature],
-        clip_mask: list[ToolboxFeature],
-        keep_attributes: bool = True,
-    ) -> list[ToolboxFeature] | None:
-
-        return self._gis.clip_polygons(
-            features_to_clip=features_to_clip,
-            clip_mask=clip_mask,
-            keep_attributes=keep_attributes,
-        )
-
     def get_input_features(self, return_centroid=False) -> list[ToolboxFeature] | None:
 
         if self._feature_input_type in ("multi", "single"):
