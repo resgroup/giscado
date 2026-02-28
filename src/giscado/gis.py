@@ -37,7 +37,9 @@ def _check_feature_add_success(result) -> bool:
 
     for layer_res in result["addResults"]:
         if not layer_res.get("success", False):
-            logging.error(f"Feature add failed: {_format_error(layer_res.get('error', {}))}")
+            logging.error(
+                f"Feature add failed: {_format_error(layer_res.get('error', {}))}"
+            )
             return False
 
     return True
@@ -52,12 +54,16 @@ def _check_feature_delete_success(result) -> bool:
     deleteResults = result.get("deleteResults", None)
 
     if deleteResults is None:
-        logging.error("No deleteResults in result. Available keys: " + ", ".join(result.keys()))
+        logging.error(
+            "No deleteResults in result. Available keys: " + ", ".join(result.keys())
+        )
         return False
 
     for layer_res in result["deleteResults"]:
         if not layer_res.get("success", False):
-            logging.error(f"Feature delete failed: {_format_error(layer_res.get('error', {}))}")
+            logging.error(
+                f"Feature delete failed: {_format_error(layer_res.get('error', {}))}"
+            )
             return False
 
     return True
@@ -70,7 +76,9 @@ def _check_feature_update_success(result) -> bool:
 
     for layer_res in result["updateResults"]:
         if not layer_res.get("success", False):
-            logging.error(f"Feature update failed: {_format_error(layer_res.get('error', {}))}")
+            logging.error(
+                f"Feature update failed: {_format_error(layer_res.get('error', {}))}"
+            )
             return False
 
     return True
@@ -155,11 +163,15 @@ class ToolboxFeatureService:
             return None
 
         if "id" in table_definition:
-            logging.error("Table definition should not include an id. It will be assigned automatically.")
+            logging.error(
+                "Table definition should not include an id. It will be assigned automatically."
+            )
             return None
 
         if "geometry" in table_definition:
-            logging.error("Table definition should not include geometry. Tables do not have geometry.")
+            logging.error(
+                "Table definition should not include geometry. Tables do not have geometry."
+            )
             return None
 
         table_name = table_definition["name"]
@@ -192,7 +204,9 @@ class ToolboxFeatureService:
             return None
 
         if "id" in layer_definition:
-            logging.error("Layer definition should not include an id. It will be assigned automatically.")
+            logging.error(
+                "Layer definition should not include an id. It will be assigned automatically."
+            )
             return None
 
         if "geometryType" not in layer_definition:
@@ -255,7 +269,9 @@ class ToolboxFeatureService:
                 )
         return None
 
-    def get_table_by_name(self, table_name: str, read_only: bool = True) -> "ToolboxTable | None":
+    def get_table_by_name(
+        self, table_name: str, read_only: bool = True
+    ) -> "ToolboxTable | None":
         for tbl in self._flc.tables or []:
             # properties can be dict-like or object-like
             prop_name = getattr(tbl.properties, "name", None)
@@ -359,7 +375,12 @@ class ToolboxFeature:
 
         self.centroid: ToolboxFeatureCentroid | None = None
 
-        if centroid_dict is not None and isinstance(centroid_dict, dict) and "x" in centroid_dict and "y" in centroid_dict:
+        if (
+            centroid_dict is not None
+            and isinstance(centroid_dict, dict)
+            and "x" in centroid_dict
+            and "y" in centroid_dict
+        ):
             self.centroid = ToolboxFeatureCentroid(
                 x=centroid_dict["x"],
                 y=centroid_dict["y"],
@@ -382,7 +403,10 @@ class ToolboxFeature:
             return None
 
         if self.geometry_definition != "polygon":
-            logging.error(f"Unsupported geometry type for GeoJSON conversion: " f"{self.geometry_definition}")
+            logging.error(
+                f"Unsupported geometry type for GeoJSON conversion: "
+                f"{self.geometry_definition}"
+            )
             return None
 
         esri_geometry = self._geometry
@@ -437,7 +461,9 @@ class ToolboxFeature:
         )
 
     @classmethod
-    def from_geojson(cls, epsg: int, geojson_feature: dict[str, Any]) -> "ToolboxFeature":
+    def from_geojson(
+        cls, epsg: int, geojson_feature: dict[str, Any]
+    ) -> "ToolboxFeature":
 
         if not geojson_feature:
             raise ValueError("GeoJSON feature dict is required.")
@@ -468,7 +494,9 @@ class ToolboxFeature:
         )
 
     @classmethod
-    def from_geojson_list(cls, epsg: int, geojson_features: list[dict[str, Any]]) -> "ToolboxFeature":
+    def from_geojson_list(
+        cls, epsg: int, geojson_features: list[dict[str, Any]]
+    ) -> "ToolboxFeature":
 
         if not geojson_features:
             raise ValueError("GeoJSON feature list is required.")
@@ -645,8 +673,10 @@ class ToolboxLayer:
         self._feature_layer = feature_layer
         self.url = feature_layer.url
 
-        self.geometry_definition: GeometryDefinition = GeometryDefinition.from_esri_type(
-            feature_layer.properties.geometryType,
+        self.geometry_definition: GeometryDefinition = (
+            GeometryDefinition.from_esri_type(
+                feature_layer.properties.geometryType,
+            )
         )
 
         self.epsg_valid, self.epsg = self._gis.get_layer_epsg(
@@ -670,10 +700,14 @@ class ToolboxLayer:
             return False
 
         if where.lower() in ("1=1", "objectid > 0", "objectid >= 0"):
-            logging.error("Refusing to delete all features in the layer. Please provide a more restrictive where clause.")
+            logging.error(
+                "Refusing to delete all features in the layer. Please provide a more restrictive where clause."
+            )
             return False
 
-        logging.info(f"Deleting features from layer {self.url} with where clause: {where}")
+        logging.info(
+            f"Deleting features from layer {self.url} with where clause: {where}"
+        )
 
         delete_result = self._feature_layer.delete_features(where=where)
 
@@ -719,7 +753,9 @@ class ToolboxLayer:
                 where=where,
                 out_fields=out_fields,
                 in_sr=self.epsg,
-                out_sr=str(required_epsg),  # ESRI type hint is wrong, it should accept int or str
+                out_sr=str(
+                    required_epsg
+                ),  # ESRI type hint is wrong, it should accept int or str
                 datum_transformation=datum_transformation_epsg,
                 return_geometry=return_geometry,
                 return_centroid=return_centroid,
@@ -732,70 +768,55 @@ class ToolboxLayer:
         if not result.features:
             return []
 
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+        return [
+            ToolboxFeature(data=feature.as_dict, read_only=read_only)
+            for feature in result.features
+        ]
 
-    def get_features_within(
+    def get_features_within_bbox(
         self,
         required_epsg: int,
-        feature: ToolboxFeature,
+        minx: float,
+        miny: float,
+        maxx: float,
+        maxy: float,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        if not feature:
-            logging.error("Input feature is required to query for nearby features.")
-            return None
-
-        if feature.geometry_definition.geometry_type != "polygon":
+        if self.epsg is None or required_epsg is None:
             logging.error(
-                f"Input feature must be polygon geometry to query for nearby features. geometry='{feature.geometry_definition}'."
+                "EPSG code is required for both workspace layer and required_epsg."
             )
             return None
 
-        feature_dict = feature.to_dict()
-
-        if "geometry" not in feature_dict or feature_dict["geometry"] is None:
-            logging.error("Input feature must have valid geometry to query for nearby features.")
-            return None
-
-        geometry = feature_dict["geometry"]
-        geometry_type = feature.geometry_definition.to_esri_type()
-
-        if self.epsg is None or required_epsg is None or feature.epsg is None:
-            logging.error("EPSG code is required for both input feature, workspace layer and required_epsg.")
-            return None
-
-        if self.epsg != required_epsg or feature.epsg != required_epsg:
-
-            # review this this situation is need and/or can be supported.
-
-            raise Exception(
-                "Querying features within a distance with on-the-fly reprojection is not currently supported. "
-                "Please ensure the workspace layer and query use the same EPSG code."
-                f"Layer EPSG: {self.epsg}, Feature EPSG: {feature.epsg}, Required EPSG: {required_epsg}"
+        if self.epsg != required_epsg:
+            # investigate if this can be supported.
+            logging.error(
+                "Layer EPSG code does not match required_epsg."
+                " This method requires both to be the same."
             )
+            return None
 
-        # print(geometry)
-        # print(geometry_type)
+        extent = {
+            "xmin": minx,
+            "ymin": miny,
+            "xmax": maxx,
+            "ymax": maxy,
+            "spatialReference": {"wkid": required_epsg},
+        }
 
-        # result = self._feature_layer.query(
-        #     geometry=geometry,
-        #     geometry_type=geometry_type,
-        #     spatial_rel="esriSpatialRelIntersects",
-        #     return_geometry=return_geometry,
-        #     return_centroid=return_centroid,
-        #     out_fields=out_fields,
-        # )
-
-        extent = self._polygon_extent(geometry)
-
-        logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
+        logging.info(
+            f"Querying for features within geometry from layer {self.url} bounding box: {extent}."
+        )
 
         data = self._query_bbox(
             envelope=extent,
             layer_url=self.url,
+            in_sr=self.epsg,
+            out_sr=required_epsg,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
@@ -803,6 +824,7 @@ class ToolboxLayer:
             quantization_tolerance=None,  # adjust as needed for performance/accuracy
         )
 
+        print(type(data))
         output_features = data.get("features")
 
         if output_features is None:
@@ -832,12 +854,17 @@ class ToolboxLayer:
         if not result.features:
             return []
 
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+        return [
+            ToolboxFeature(data=feature.as_dict, read_only=read_only)
+            for feature in result.features
+        ]
 
     def _query_bbox(
         self,
         envelope: dict,
         layer_url: str,
+        in_sr: int,
+        out_sr: int,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = True,
@@ -880,16 +907,14 @@ class ToolboxLayer:
             If set, enables geometry simplification for speed
         """
 
-        sr = envelope.get("spatialReference", {}).get("wkid", 5071)
-
         params = {
             "f": "json",
             "where": "1=1",
             "geometryType": "esriGeometryEnvelope",
             "geometry": envelope,
             "spatialRel": "esriSpatialRelIntersects",
-            "inSR": sr,
-            "outSR": sr,
+            "inSR": in_sr,
+            "outSR": out_sr,
             "returnGeometry": return_geometry,
             "returnCentroid": return_centroid,
             "outFields": out_fields,
@@ -914,22 +939,6 @@ class ToolboxLayer:
             params=params,
         )
 
-    def _polygon_extent(self, geom: dict) -> dict:
-        # geom is your {"rings": ..., "spatialReference": ...}
-        xs, ys = [], []
-        for ring in geom["rings"]:
-            for x, y in ring:
-                xs.append(x)
-                ys.append(y)
-        sr = geom.get("spatialReference", {})
-        return {
-            "xmin": min(xs),
-            "ymin": min(ys),
-            "xmax": max(xs),
-            "ymax": max(ys),
-            "spatialReference": sr,
-        }
-
     def get_single_feature(
         self,
         required_epsg: int,
@@ -940,7 +949,9 @@ class ToolboxLayer:
         read_only: bool = True,
     ) -> ToolboxFeature | None:
 
-        logging.info(f"Querying for single feature from layer {self._feature_layer.url} with where clause: {where}")
+        logging.info(
+            f"Querying for single feature from layer {self._feature_layer.url} with where clause: {where}"
+        )
 
         features = self.get_features(
             required_epsg=required_epsg,
@@ -1020,13 +1031,22 @@ class Geodesy:
         use_datum_transformation_lookup_table: bool = True,
     ):
 
-        if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
-            raise ValueError("Datum transformation feature table URL is required when using datum transformation lookup.")
+        if (
+            use_datum_transformation_lookup_table
+            and not datum_transformation_lookup_table_url
+        ):
+            raise ValueError(
+                "Datum transformation feature table URL is required when using datum transformation lookup."
+            )
 
         self.gis = gis
 
-        self.use_datum_transformation_lookup_table = use_datum_transformation_lookup_table
-        self.datum_transformation_lookup_table_url = datum_transformation_lookup_table_url
+        self.use_datum_transformation_lookup_table = (
+            use_datum_transformation_lookup_table
+        )
+        self.datum_transformation_lookup_table_url = (
+            datum_transformation_lookup_table_url
+        )
 
         self.datum_transformation_epsg_cache: dict[tuple[int, int], int] = {}
 
@@ -1060,10 +1080,14 @@ class Geodesy:
 
         return self.get_epsg(spatial_ref)
 
-    def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
+    def get_datum_transformation_epsg(
+        self, source_epsg: int, target_epsg: int
+    ) -> int | None:
 
         if not self.use_datum_transformation_lookup_table:
-            logging.warning("Datum transformation lookup table is disabled. Proceeding with default transformation.")
+            logging.warning(
+                "Datum transformation lookup table is disabled. Proceeding with default transformation."
+            )
             return None
 
         key = (source_epsg, target_epsg)
@@ -1078,9 +1102,13 @@ class Geodesy:
 
         if datum_transformation_epsg is None:
 
-            logging.warning(f"Failed to get datum transformation from EPSG:{source_epsg} to EPSG:{target_epsg}.")
+            logging.warning(
+                f"Failed to get datum transformation from EPSG:{source_epsg} to EPSG:{target_epsg}."
+            )
 
-            logging.warning(f"Trying to retrieve transformation from EPSG:{target_epsg} to EPSG:{source_epsg}.")
+            logging.warning(
+                f"Trying to retrieve transformation from EPSG:{target_epsg} to EPSG:{source_epsg}."
+            )
 
             datum_transformation_epsg = self._query_datum_transformation(
                 source_epsg=target_epsg,
@@ -1088,7 +1116,9 @@ class Geodesy:
             )
 
             if datum_transformation_epsg is None:
-                logging.error("Failed to get datum transformation for workspace geometry projection.")
+                logging.error(
+                    "Failed to get datum transformation for workspace geometry projection."
+                )
                 return None
 
         logging.info(f"Transformation EPSG code: {datum_transformation_epsg}")
@@ -1097,7 +1127,9 @@ class Geodesy:
 
         return datum_transformation_epsg
 
-    def _query_datum_transformation(self, source_epsg: int, target_epsg: int) -> int | None:
+    def _query_datum_transformation(
+        self, source_epsg: int, target_epsg: int
+    ) -> int | None:
 
         datum_transformation_table = FeatureLayer(
             self.datum_transformation_lookup_table_url,
@@ -1119,16 +1151,22 @@ class Geodesy:
         datum_transformations = result.features
 
         if not datum_transformations:
-            logging.warning(f"No datum transformation found for source EPSG {source_epsg} and target EPSG {target_epsg}")
+            logging.warning(
+                f"No datum transformation found for source EPSG {source_epsg} and target EPSG {target_epsg}"
+            )
             return None
 
         if len(datum_transformations) > 1:
             return None
 
-        datum_transformation_epsg = datum_transformations[0].attributes.get("datum_transformation_epsg", None)
+        datum_transformation_epsg = datum_transformations[0].attributes.get(
+            "datum_transformation_epsg", None
+        )
 
         if datum_transformation_epsg is None:
-            logging.error("Datum transformation feature does not have a valid datum_transformation_epsg attribute.")
+            logging.error(
+                "Datum transformation feature does not have a valid datum_transformation_epsg attribute."
+            )
             return None
 
         return datum_transformation_epsg
@@ -1146,7 +1184,9 @@ class ToolboxGIS:
     ) -> None:
 
         if not arcgis_portal_url or not arcgis_username or not arcgis_password:
-            raise ValueError("ArcGIS portal URL, username, or password not set in environment variables.")
+            raise ValueError(
+                "ArcGIS portal URL, username, or password not set in environment variables."
+            )
 
         self._gis = GIS(
             arcgis_portal_url,
@@ -1155,7 +1195,9 @@ class ToolboxGIS:
             verify_cert=True,
         )
 
-        logging.info(f"Connected to ArcGIS portal: {arcgis_portal_url} as user: {arcgis_username}")
+        logging.info(
+            f"Connected to ArcGIS portal: {arcgis_portal_url} as user: {arcgis_username}"
+        )
 
         self._geodesy = Geodesy(
             gis=self._gis,
@@ -1174,7 +1216,9 @@ class ToolboxGIS:
         epsgs = set(feature.epsg for feature in features)
 
         if len(epsgs) > 1:
-            logging.error("All features must have the same EPSG code to perform buffer operation.")
+            logging.error(
+                "All features must have the same EPSG code to perform buffer operation."
+            )
             return None
 
         results = buffer(
@@ -1186,7 +1230,10 @@ class ToolboxGIS:
             keep_attributes=keep_attributes,
         )
 
-        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+        return [
+            ToolboxFeature(data=feature_dict, read_only=False)
+            for feature_dict in results
+        ]
 
     def dissolve_shared_edges(
         self,
@@ -1198,7 +1245,9 @@ class ToolboxGIS:
         epsgs = set(feature.epsg for feature in features)
 
         if len(epsgs) > 1:
-            logging.error("All features must have the same EPSG code to perform dissolve shared edges operation.")
+            logging.error(
+                "All features must have the same EPSG code to perform dissolve shared edges operation."
+            )
             return None
 
         logging.info(
@@ -1216,7 +1265,10 @@ class ToolboxGIS:
 
         logging.info(f"Dissolve shared edges resulted in {len(results)} features.")
 
-        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+        return [
+            ToolboxFeature(data=feature_dict, read_only=False)
+            for feature_dict in results
+        ]
 
     def clip_polygons(
         self,
@@ -1228,7 +1280,9 @@ class ToolboxGIS:
         epsgs = set(feature.epsg for feature in features_to_clip + clip_mask)
 
         if len(epsgs) > 1:
-            logging.error("All features must have the same EPSG code to perform clip operation.")
+            logging.error(
+                "All features must have the same EPSG code to perform clip operation."
+            )
             return None
 
         results = clip_polygons(
@@ -1239,7 +1293,10 @@ class ToolboxGIS:
             keep_attributes=keep_attributes,
         )
 
-        return [ToolboxFeature(data=feature_dict, read_only=False) for feature_dict in results]
+        return [
+            ToolboxFeature(data=feature_dict, read_only=False)
+            for feature_dict in results
+        ]
 
     @staticmethod
     def verify_attribute_value(
@@ -1277,7 +1334,9 @@ class ToolboxGIS:
 
         return self._geodesy.get_layer_epsg(layer)
 
-    def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
+    def get_datum_transformation_epsg(
+        self, source_epsg: int, target_epsg: int
+    ) -> int | None:
         return self._geodesy.get_datum_transformation_epsg(source_epsg, target_epsg)
 
     def get_table(self, url: str, read_only=True) -> "ToolboxTable":
@@ -1366,7 +1425,9 @@ class ToolboxGIS:
 
         for item in results or []:
             is_match = item.title.lower().strip() == name.lower().strip()
-            logging.info(f"Checking for feature service match: {item.title} == {name} -> {is_match}. {item.url}")
+            logging.info(
+                f"Checking for feature service match: {item.title} == {name} -> {is_match}. {item.url}"
+            )
             if is_match:
                 return ToolboxFeatureService(
                     gis=self,

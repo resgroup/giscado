@@ -66,18 +66,24 @@ class InputLayer:
             return_geometry=True,
         )
 
-    def get_features_within(
+    def get_features_within_bbox(
         self,
-        feature: ToolboxFeature,
+        minx: float,
+        miny: float,
+        maxx: float,
+        maxy: float,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        return self._layer.get_features_within(
+        return self._layer.get_features_within_bbox(
             required_epsg=self.toolbox_epsg,
-            feature=feature,
+            minx=minx,
+            miny=miny,
+            maxx=maxx,
+            maxy=maxy,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
