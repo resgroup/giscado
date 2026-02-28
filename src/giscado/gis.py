@@ -764,7 +764,7 @@ class ToolboxLayer:
 
         logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
 
-        data = self._query_bbox(
+        output_features = self._query_bbox(
             envelope=extent,
             layer_url=self.url,
             in_sr=self.epsg,
@@ -775,9 +775,6 @@ class ToolboxLayer:
             use_tile_mode=False,
             quantization_tolerance=None,  # adjust as needed for performance/accuracy
         )
-
-        print(type(data))
-        output_features = data.get("features")
 
         if output_features is None:
             logging.error("No features found in query result.")
@@ -791,23 +788,6 @@ class ToolboxLayer:
 
         return [ToolboxFeature(data=f, read_only=read_only) for f in output_features]
 
-        # result = self._feature_layer.query(
-        #     where="1=1",
-        #     geometry=extent,
-        #     geometry_type="esriGeometryEnvelope",
-        #     spatial_rel="esriSpatialRelIntersects",
-        #     out_fields="OBJECTID",
-        # )
-
-        if result is None:
-            logging.error("Failed to query layer.")
-            return None
-
-        if not result.features:
-            return []
-
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
-
     def _query_bbox(
         self,
         envelope: dict,
@@ -819,7 +799,7 @@ class ToolboxLayer:
         return_centroid: bool = True,
         use_tile_mode: bool = False,
         quantization_tolerance: float | None = None,
-    ):
+    ) -> list[dict] | None:
         """
         Fast bbox query against ArcGIS FeatureServer using GIS connection.
 
@@ -883,10 +863,26 @@ class ToolboxLayer:
                 "tolerance": quantization_tolerance,
             }
 
-        return self._gis._gis._con.get(
+        data = self._gis._gis._con.get(
             layer_url + "/query",
             params=params,
         )
+
+        if type(data) is not dict:
+            logging.error("Unexpected response type from query: " + str(type(data)))
+            return None
+
+        if "features" not in data:
+            logging.error("No 'features' key in query response. Response keys: " + ", ".join(data.keys()))
+            return None
+
+        features = data["features"]
+
+        if type(features) is not list:
+            logging.error("Unexpected 'features' type in query response: " + str(type(features)))
+            return None
+
+        return features
 
     def get_single_feature(
         self,
