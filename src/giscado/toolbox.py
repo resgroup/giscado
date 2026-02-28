@@ -206,7 +206,7 @@ class ToolboxBase:
         if not self._set_up_state:
             raise RuntimeError("Toolbox setup failed. Check logs for details.")
 
-    def purge_queue(self, queued_before: datetime | None) -> None:
+    def purge_queue(self, queued_before: datetime | None = None) -> None:
 
         if self._set_up_state is None:
             raise RuntimeError("Service must be set up before purging the queue.")
