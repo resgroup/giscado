@@ -13,7 +13,10 @@ from ._internals.dissolve import dissolve_shared_edges
 from ._internals.buffer import buffer
 from ._internals.clip import clip_polygons
 from ._internals.to_geojson import esri_rings_to_geojson_geometry
-from ._internals.from_geojson import geojson_feature_to_esri_polygon
+from ._internals.from_geojson import (
+    geojson_feature_to_esri_polygon,
+    geojson_features_to_esri_multipart_polygon,
+)
 
 
 def _check_schema_change_success(result) -> bool:
@@ -457,6 +460,28 @@ class ToolboxFeature:
         data = {
             "geometry": esri_geometry,
             "attributes": properties,
+        }
+
+        return cls(
+            data=data,
+            read_only=False,
+        )
+
+    @classmethod
+    def from_geojson_list(cls, epsg: int, geojson_features: list[dict[str, Any]]) -> "ToolboxFeature":
+
+        if not geojson_features:
+            raise ValueError("GeoJSON feature list is required.")
+
+        esri_geometry = geojson_features_to_esri_multipart_polygon(
+            features=geojson_features,
+            wkid=epsg,
+            outer_rings_cw=True,
+        )
+
+        data = {
+            "geometry": esri_geometry,
+            "attributes": {},
         }
 
         return cls(
