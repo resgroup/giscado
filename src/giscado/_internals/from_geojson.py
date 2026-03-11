@@ -74,6 +74,31 @@ def _geojson_geometry_to_rings(
     return rings
 
 
+def geojson_feature_to_esri_point(
+    feature: dict[str, Any],
+    *,
+    wkid: int | None = None,
+) -> dict[str, Any]:
+    """
+    Convert ONE GeoJSON Feature (Point) to an ESRI point geometry dict.
+    """
+
+    geom = feature.get("geometry") or {}
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+
+    if gtype != "Point":
+        raise ValueError(f"Unsupported geometry type: {gtype!r} (expected Point)")
+
+    if not isinstance(coords, list) or len(coords) < 2:
+        raise ValueError("Invalid Point coordinates")
+
+    esri: dict[str, Any] = {"x": coords[0], "y": coords[1]}
+    if wkid is not None:
+        esri["spatialReference"] = {"wkid": int(wkid)}
+    return esri
+
+
 def geojson_feature_to_esri_polygon(
     feature: dict[str, Any],
     *,

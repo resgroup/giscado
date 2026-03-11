@@ -14,6 +14,7 @@ from ._internals.to_geojson import esri_rings_to_geojson_geometry
 from ._internals.from_geojson import (
     geojson_feature_to_esri_polygon,
     geojson_features_to_esri_multipart_polygon,
+    geojson_feature_to_esri_point,
 )
 
 
@@ -449,11 +450,28 @@ class ToolboxFeature:
         if properties is None:
             raise ValueError("GeoJSON feature must have properties.")
 
-        esri_geometry = geojson_feature_to_esri_polygon(
-            feature=geojson_feature,
-            wkid=epsg,
-            outer_rings_cw=True,
-        )
+        geom_type = geometry.get("type", None)
+
+        if geom_type not in ("Point", "MultiPoint", "Polygon", "MultiPolygon"):
+            raise ValueError(
+                f"Unsupported geometry type: {geom_type}. Only Point, MultiPoint, Polygon, and MultiPolygon are supported."
+            )
+
+        if geom_type in ("Point", "MultiPoint"):
+            esri_geometry = geojson_feature_to_esri_point(
+                feature=geojson_feature,
+                wkid=epsg,
+            )
+        elif geom_type in ("Polygon", "MultiPolygon"):
+            esri_geometry = geojson_feature_to_esri_polygon(
+                feature=geojson_feature,
+                wkid=epsg,
+                outer_rings_cw=True,
+            )
+        else:
+            raise ValueError(
+                f"Unsupported geometry type: {geom_type}. Only Point, MultiPoint, Polygon, and MultiPolygon are supported."
+            )
 
         data = {
             "geometry": esri_geometry,
