@@ -436,26 +436,27 @@ class ToolboxFeature:
         )
 
     @classmethod
-    def from_geojson(cls, epsg: int, geojson_feature: dict[str, Any]) -> "ToolboxFeature":
+    def from_geojson(cls, epsg: int, geojson_feature: dict[str, Any]) -> "ToolboxFeature | None":
 
         if not geojson_feature:
             raise ValueError("GeoJSON feature dict is required.")
 
         geometry = geojson_feature.get("geometry", None)
-        properties = geojson_feature.get("properties", None)
+        properties = geojson_feature.get("properties", {})
 
         if geometry is None:
-            raise ValueError("GeoJSON feature must have a geometry.")
-
-        if properties is None:
-            raise ValueError("GeoJSON feature must have properties.")
+            logging.error("GeoJSON feature must have a geometry.")
+            return None
 
         geom_type = geometry.get("type", None)
 
         if geom_type not in ("Point", "MultiPoint", "Polygon", "MultiPolygon"):
-            raise ValueError(
+            logging.error(
                 f"Unsupported geometry type: {geom_type}. Only Point, MultiPoint, Polygon, and MultiPolygon are supported."
             )
+            return None
+
+        logging.info(f"Converting GeoJSON {geom_type} to ESRI geometry.")
 
         if geom_type in ("Point", "MultiPoint"):
             esri_geometry = geojson_feature_to_esri_point(
