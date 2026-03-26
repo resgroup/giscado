@@ -130,12 +130,19 @@ def geojson_feature_to_esri_polyline(
     coords = geom.get("coordinates")
 
     if gtype not in {"LineString", "MultiLineString"}:
-        raise ValueError(f"Unsupported geometry type: {gtype!r} (expected LineString or MultiLineString)")
+        raise ValueError(f"Unsupported geometry type: {gtype} (expected LineString or MultiLineString)")
 
     if not isinstance(coords, list) or not coords:
         raise ValueError("Invalid LineString/MultiLineString coordinates")
 
-    esri: dict[str, Any] = {"paths": coords}
+    if gtype == "LineString":
+        paths = [coords]
+    elif gtype == "MultiLineString":
+        paths = coords
+    else:
+        raise ValueError(f"Unsupported geometry type: {gtype} (expected LineString or MultiLineString)")
+
+    esri: dict[str, Any] = {"paths": paths}
 
     if wkid is not None:
         esri["spatialReference"] = {"wkid": int(wkid)}
