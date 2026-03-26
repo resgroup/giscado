@@ -28,25 +28,6 @@ def hello_action(context: ToolContext) -> bool:
 
     all_success = True
 
-    # TEST QUERY WITHIN DISTANCE
-    #
-    # workspace_feature = context.get_workspace_feature()
-    #
-    # input_layer = context.get_input_layer("hello_input")
-    #
-    # if input_layer is not None:
-    #
-    #     nearby_features = input_layer.get_features_within_distance(
-    #         feature=workspace_feature,
-    #         distance=100,
-    #         unit="meters",
-    #         out_fields=["*"],
-    #         return_geometry=False,
-    #         return_centroid=False,
-    #     )
-    #
-    #     context.info(f"Found {len(nearby_features) if nearby_features else 0} nearby features.")
-
     if input_features is None:
         context.error("Failed to retrieve input features.")
         return False
@@ -82,7 +63,6 @@ def hello_action(context: ToolContext) -> bool:
 class HelloToolbox(ToolboxBase):
 
     feature_service_description = "Hello Toolbox"
-    workspace_global_id_field_name = "globalid"
 
     tools = [
         Tool(
@@ -181,41 +161,41 @@ if __name__ == "__main__":
             "required when USE_DATUM_TRANSFORMATION_LOOKUP_TABLE is true."
         )
 
-    regions = [
-        {
-            "feature_service_name": "hello_toolbox_gb",
-            "epsg_code": 27700,
-            "settings": {
-                "dummy_setting": "hola",
-            },
+    dummy_setting = getenv("DUMMY_SETTING")
+
+    if not dummy_setting:
+        raise ValueError("DUMMY_SETTING environment variable is required.")
+
+    feature_service_name = "hello_toolbox_gb"
+    epsg_code = 27700
+    dummy_setting = "hola"
+
+    toolbox = HelloToolbox(
+        arcgis_portal_url=arcgis_portal_url,
+        arcgis_username=arcgis_username,
+        arcgis_password=arcgis_password,
+        feature_service_name=feature_service_name,
+        epsg_code=epsg_code,
+        setting_values={
+            "dummy_setting": dummy_setting,
         },
-    ]
+        use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
+        datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+        workspace_layer_url=workspace_layer_url,
+        input_layer_urls={
+            "hello_input": input_layer_url,
+        },
+        share_groups=["Land Management"],
+    )
 
-    for region in regions:
+    toolbox.set_up()
 
-        toolbox = HelloToolbox(
-            arcgis_portal_url=arcgis_portal_url,
-            arcgis_username=arcgis_username,
-            arcgis_password=arcgis_password,
-            feature_service_name=region["feature_service_name"],
-            epsg_code=region["epsg_code"],
-            settings=region["settings"],
-            use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
-            datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
-            workspace_layer_url=workspace_layer_url,
-            input_layer_urls={
-                "hello_input": input_layer_url,
-            },
-        )
+    toolbox.add_queue_item(
+        tool_code="hello",
+        workspace_id="{430CDFE1-5841-4ED4-A89A-688E4547C118}",
+        input_feature_ids=[
+            "{D45CD7C3-3509-410D-9C64-EB520C0C5774}",
+        ],
+    )
 
-        toolbox.set_up()
-
-        toolbox.add_queue_item(
-            tool_code="hello",
-            workspace_id="{430CDFE1-5841-4ED4-A89A-688E4547C118}",
-            input_feature_ids=[
-                "{D45CD7C3-3509-410D-9C64-EB520C0C5774}",
-            ],
-        )
-
-        toolbox.process_queue()
+    toolbox.process_queue()

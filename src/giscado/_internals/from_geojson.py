@@ -117,6 +117,32 @@ def geojson_feature_to_esri_polygon(
     return esri
 
 
+def geojson_feature_to_esri_polyline(
+    feature: dict[str, Any],
+    *,
+    wkid: int | None = None,
+) -> dict[str, Any]:
+    """
+    Convert ONE GeoJSON Feature (LineString or MultiLineString) to an ESRI polyline geometry dict.
+    """
+    geom = feature.get("geometry") or {}
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+
+    if gtype not in {"LineString", "MultiLineString"}:
+        raise ValueError(f"Unsupported geometry type: {gtype!r} (expected LineString or MultiLineString)")
+
+    if not isinstance(coords, list) or not coords:
+        raise ValueError("Invalid LineString/MultiLineString coordinates")
+
+    esri: dict[str, Any] = {"paths": coords}
+
+    if wkid is not None:
+        esri["spatialReference"] = {"wkid": int(wkid)}
+
+    return esri
+
+
 def geojson_features_to_esri_multipart_polygon(
     features: list[dict[str, Any]],
     *,

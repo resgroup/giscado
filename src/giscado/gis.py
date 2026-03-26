@@ -15,6 +15,7 @@ from ._internals.from_geojson import (
     geojson_feature_to_esri_polygon,
     geojson_features_to_esri_multipart_polygon,
     geojson_feature_to_esri_point,
+    geojson_feature_to_esri_polyline,
 )
 
 
@@ -450,9 +451,10 @@ class ToolboxFeature:
 
         geom_type = geometry.get("type", None)
 
-        if geom_type not in ("Point", "MultiPoint", "Polygon", "MultiPolygon"):
+        if geom_type not in ("Point", "MultiPoint", "Polygon", "MultiPolygon", "LineString", "MultiLineString"):
             logging.error(
-                f"Unsupported geometry type: {geom_type}. Only Point, MultiPoint, Polygon, and MultiPolygon are supported."
+                f"Unsupported geometry type: {geom_type}. "
+                f"Only Point, MultiPoint, Polygon, MultiPolygon, LineString, and MultiLineString are supported."
             )
             return None
 
@@ -469,9 +471,15 @@ class ToolboxFeature:
                 wkid=epsg,
                 outer_rings_cw=True,
             )
+        elif geom_type in ("LineString", "MultiLineString"):
+            esri_geometry = geojson_feature_to_esri_polyline(
+                feature=geojson_feature,
+                wkid=epsg,
+            )
         else:
             raise ValueError(
-                f"Unsupported geometry type: {geom_type}. Only Point, MultiPoint, Polygon, and MultiPolygon are supported."
+                f"Unsupported geometry type: {geom_type}. "
+                f"Only Point, MultiPoint, Polygon, MultiPolygon, LineString, and MultiLineString are supported."
             )
 
         data = {
