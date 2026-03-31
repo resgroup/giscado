@@ -9,7 +9,7 @@ description = "Queue-driven GIS layer update library"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = { text = "MIT" }
-authors = [{ name = "Your Name" }]
+authors = [{ name = "Peter Stuart" }]
 
 dependencies = [
   "arcgis>=2.4.2,<3.0.0",
