@@ -82,10 +82,10 @@ class GeometryDefinition:
     def __eq__(self, other: object) -> bool:
 
         if isinstance(other, str):
-            return self.geometry_type == other
+            return self.geometry_type.lower().strip() == other.lower().strip()
 
         if isinstance(other, GeometryDefinition):
-            return self.geometry_type == other.geometry_type
+            return self.geometry_type.lower().strip() == other.geometry_type.lower().strip()
 
         return False
 
