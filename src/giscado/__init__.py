@@ -12,6 +12,7 @@ from .gis import (
     ToolboxFeatureCentroid,
     ToolboxFeature,
     ToolboxBoundingBox,
+    ToolboxRow,
 )
 
 from .output import OutputLayer
@@ -38,6 +39,7 @@ __all__ = [
     "ToolboxFeatureCentroid",
     "ToolboxFeature",
     "ToolboxBoundingBox",
+    "ToolboxRow",
     "OutputLayer",
     "InputLayer",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
