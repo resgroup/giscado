@@ -1,6 +1,3 @@
-from shapely.geometry import Polygon, MultiPolygon, Point, mapping
-
-
 def _close_ring(ring: list[list[float]]) -> list[list[float]]:
     if len(ring) < 3:
         return ring
@@ -18,6 +15,20 @@ def _signed_area(ring: list[list[float]]) -> float:
         x2, y2 = ring[i + 1]
         area += (x1 * y2) - (x2 * y1)
     return area / 2.0
+
+
+def _point_in_ring(px: float, py: float, ring: list[list[float]]) -> bool:
+    """Ray-casting point-in-polygon test for a single ring."""
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
 
 
 def esri_rings_to_geojson_geometry(esri_geom: dict) -> dict | None:
@@ -44,31 +55,30 @@ def esri_rings_to_geojson_geometry(esri_geom: dict) -> dict | None:
         else:
             holes.append(r)
 
-    outer_polys = [Polygon(o) for o in outers]
     assigned_holes: list[list[list[list[float]]]] = [[] for _ in outers]
 
     # Assign holes to containing outer polygon
     for h in holes:
-        p = Point(h[0])
+        px, py = h[0][0], h[0][1]
         placed = False
 
-        for i, outer_poly in enumerate(outer_polys):
-            if outer_poly.contains(p):
+        for i, outer in enumerate(outers):
+            if _point_in_ring(px, py, outer):
                 assigned_holes[i].append(h)
                 placed = True
                 break
 
-        # If not contained, treat as another outer ring
+        # If not contained in any outer ring, treat as another outer ring
         if not placed:
             outers.append(h)
-            outer_polys.append(Polygon(h))
             assigned_holes.append([])
 
-    polygons = []
-    for outer, hole_list in zip(outers, assigned_holes):
-        polygons.append(Polygon(shell=outer, holes=hole_list if hole_list else None))
+    polygons = [
+        [outer] + hole_list
+        for outer, hole_list in zip(outers, assigned_holes)
+    ]
 
     if len(polygons) == 1:
-        return mapping(polygons[0])
+        return {"type": "Polygon", "coordinates": polygons[0]}
 
-    return mapping(MultiPolygon(polygons))
+    return {"type": "MultiPolygon", "coordinates": [p for p in polygons]}
