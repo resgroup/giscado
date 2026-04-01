@@ -483,20 +483,84 @@ class ToolboxFeature:
 
         self.geometry_definition = GeometryDefinition.infer(geometry)
 
-    @staticmethod
-    def get_bounding_box(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
+    def get_bounding_box(self) -> ToolboxBoundingBox | None:
 
-        if not features:
-            logging.error("Feature list is empty. Cannot calculate bounding box.")
+        xs = []
+        ys = []
+
+        if self.geometry_definition == "point":
+
+            x = self._geometry.get("x", None)
+            y = self._geometry.get("y", None)
+
+            if x is None or y is None:
+                logging.error("Point geometry is missing x or y coordinate.")
+                return None
+
+            xs.append(x)
+            ys.append(y)
+
+        elif self.geometry_definition == "polygon":
+
+            rings = self._geometry.get("rings", None)
+
+            if rings is None:
+                logging.error("Polygon geometry does not have 'rings' property.")
+                return None
+
+            for ring in rings:
+                for point in ring:
+                    if len(point) < 2:
+                        logging.error("Invalid point in polygon geometry: " + str(point))
+                        return None
+                    xs.append(point[0])
+                    ys.append(point[1])
+
+        elif self.geometry_definition == "polyline":
+
+            paths = self._geometry.get("paths", None)
+
+            if paths is None:
+                logging.error("Polyline geometry does not have 'paths' property.")
+                return None
+
+            for path in paths:
+                for point in path:
+                    if len(point) < 2:
+                        logging.error("Invalid point in polyline geometry: " + str(point))
+                        return None
+                    xs.append(point[0])
+                    ys.append(point[1])
+
+        else:
+
+            logging.error(f"Unsupported geometry type for bounding box calculation: {self.geometry_definition}")
             return None
 
-        min_x = min(f._geometry.get("xmin", float("inf")) for f in features)
-        min_y = min(f._geometry.get("ymin", float("inf")) for f in features)
-        max_x = max(f._geometry.get("xmax", float("-inf")) for f in features)
-        max_y = max(f._geometry.get("ymax", float("-inf")) for f in features)
+        return self._calculate_bbox(xs, ys)
 
-        if any(v == float("inf") or v == float("-inf") for v in (min_x, min_y, max_x, max_y)):
-            logging.error("Failed to calculate bounding box: one or more features have invalid geometry.")
+    @staticmethod
+    def _calculate_bbox(xs: list[float], ys: list[float]) -> ToolboxBoundingBox | None:
+
+        if not xs or not ys:
+            logging.error("No valid points to calculate bounding box.")
+            return None
+
+        min_x = min(xs)
+        min_y = min(ys)
+        max_x = max(xs)
+        max_y = max(ys)
+
+        if max_x < min_x or max_y < min_y:
+            logging.error("Calculated invalid bounding box with max < min.")
+            return None
+
+        if not all(isinstance(v, (int, float)) for v in (min_x, min_y, max_x, max_y)):
+            logging.error("Calculated bounding box has non-numeric coordinates.")
+            return None
+
+        if not all(float(v) == v for v in (min_x, min_y, max_x, max_y)):
+            logging.error("Calculated bounding box has non-finite coordinates.")
             return None
 
         return ToolboxBoundingBox(
@@ -505,6 +569,38 @@ class ToolboxFeature:
             xmax=max_x,
             ymax=max_y,
         )
+
+    @staticmethod
+    def get_bounding_box_for_features(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
+
+        if not features:
+            logging.error("Feature list is empty. Cannot calculate bounding box.")
+            return None
+
+        epsgs = set(f.epsg for f in features)
+
+        if len(epsgs) > 1:
+            logging.error("Features have mixed spatial references. Cannot calculate bounding box.")
+            return None
+
+        xs: list[float] = []
+        ys: list[float] = []
+
+        for f in features:
+
+            feature_bbox = f.get_bounding_box()
+
+            if not feature_bbox:
+                logging.error("Feature geometry is missing. Cannot calculate bounding box.")
+                return None
+
+            xs.append(feature_bbox.xmin)
+            ys.append(feature_bbox.ymin)
+
+            xs.append(feature_bbox.xmax)
+            ys.append(feature_bbox.ymax)
+
+        return ToolboxFeature._calculate_bbox(xs, ys)
 
     @property
     def read_only(self) -> bool:
