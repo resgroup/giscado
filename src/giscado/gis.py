@@ -437,6 +437,21 @@ class ToolboxFeatureCentroid:
         self.y = float(y)
 
 
+class ToolboxBoundingBox:
+    def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float) -> None:
+
+        if not all(isinstance(v, (int, float)) for v in (xmin, ymin, xmax, ymax)):
+            raise ValueError("Bounding box coordinates must be numbers.")
+
+        if xmax < xmin or ymax < ymin:
+            raise ValueError("Invalid bounding box coordinates: xmax must be >= xmin and ymax must be >= ymin.")
+
+        self.xmin = float(xmin)
+        self.ymin = float(ymin)
+        self.xmax = float(xmax)
+        self.ymax = float(ymax)
+
+
 class ToolboxFeature:
 
     def __init__(self, data: dict[str, Any], read_only: bool) -> None:
@@ -467,6 +482,29 @@ class ToolboxFeature:
             )
 
         self.geometry_definition = GeometryDefinition.infer(geometry)
+
+    @staticmethod
+    def get_bounding_box(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
+
+        if not features:
+            logging.error("Feature list is empty. Cannot calculate bounding box.")
+            return None
+
+        min_x = min(f._geometry.get("xmin", float("inf")) for f in features)
+        min_y = min(f._geometry.get("ymin", float("inf")) for f in features)
+        max_x = max(f._geometry.get("xmax", float("-inf")) for f in features)
+        max_y = max(f._geometry.get("ymax", float("-inf")) for f in features)
+
+        if any(v == float("inf") or v == float("-inf") for v in (min_x, min_y, max_x, max_y)):
+            logging.error("Failed to calculate bounding box: one or more features have invalid geometry.")
+            return None
+
+        return ToolboxBoundingBox(
+            xmin=min_x,
+            ymin=min_y,
+            xmax=max_x,
+            ymax=max_y,
+        )
 
     @property
     def read_only(self) -> bool:
@@ -833,13 +871,10 @@ class ToolboxLayer:
 
         return toolbox_features
 
-    def get_features_within_bbox(
+    def get_features_within_bounding_box(
         self,
         required_epsg: int,
-        minx: float,
-        miny: float,
-        maxx: float,
-        maxy: float,
+        bounding_box: ToolboxBoundingBox,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
@@ -854,10 +889,10 @@ class ToolboxLayer:
             return None
 
         extent = {
-            "xmin": minx,
-            "ymin": miny,
-            "xmax": maxx,
-            "ymax": maxy,
+            "xmin": bounding_box.xmin,
+            "ymin": bounding_box.ymin,
+            "xmax": bounding_box.xmax,
+            "ymax": bounding_box.ymax,
             "spatialReference": {"wkid": required_epsg},
         }
 
