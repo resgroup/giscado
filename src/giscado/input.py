@@ -1,4 +1,5 @@
 from .gis import (
+    ToolboxBoundingBox,
     ToolboxGIS,
     ToolboxLayer,
     ToolboxFeature,
@@ -66,24 +67,18 @@ class InputLayer:
             return_geometry=True,
         )
 
-    def get_features_within_bbox(
+    def get_features_within_bounding_box(
         self,
-        minx: float,
-        miny: float,
-        maxx: float,
-        maxy: float,
+        bounding_box: ToolboxBoundingBox,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = False,
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        return self._layer.get_features_within_bbox(
+        return self._layer.get_features_within_bounding_box(
             required_epsg=self.toolbox_epsg,
-            minx=minx,
-            miny=miny,
-            maxx=maxx,
-            maxy=maxy,
+            bounding_box=bounding_box,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
