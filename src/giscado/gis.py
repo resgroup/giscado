@@ -1,11 +1,13 @@
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import date, datetime
+import json
 import logging
 import re
+import time
 from typing import Any
 
-from arcgis.gis import GIS, Item
-from arcgis.features import FeatureLayer, FeatureLayerCollection, Table
+import requests
 
 from .definitions import GeometryDefinition
 
@@ -19,94 +21,192 @@ from ._internals.from_geojson import (
 )
 
 
-def _check_schema_change_success(result) -> bool:
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
 
+
+def _check_schema_change_success(result) -> bool:
     if not result:
         return False
-
-    if result.get("success"):
-        return True
-    else:
-        return False
+    return bool(result.get("success"))
 
 
 def _check_feature_add_success(result) -> bool:
-
     if not result or not result.get("addResults"):
         return False
-
     for layer_res in result["addResults"]:
         if not layer_res.get("success", False):
             logging.error(f"Feature add failed: {_format_error(layer_res.get('error', {}))}")
             return False
-
     return True
 
 
 def _check_feature_delete_success(result) -> bool:
-
     if not result:
         logging.error("No result returned from delete operation.")
         return False
-
     deleteResults = result.get("deleteResults", None)
-
     if deleteResults is None:
         logging.error("No deleteResults in result. Available keys: " + ", ".join(result.keys()))
         return False
-
     for layer_res in result["deleteResults"]:
         if not layer_res.get("success", False):
             logging.error(f"Feature delete failed: {_format_error(layer_res.get('error', {}))}")
             return False
-
     return True
 
 
 def _check_feature_update_success(result) -> bool:
-
     if not result or not result.get("updateResults"):
         return False
-
     for layer_res in result["updateResults"]:
         if not layer_res.get("success", False):
             logging.error(f"Feature update failed: {_format_error(layer_res.get('error', {}))}")
             return False
-
     return True
 
 
 def _format_error(error) -> str:
     if isinstance(error, dict):
-
         message = error.get("message", None)
         code = error.get("code", None)
-
         return f"Error code {code}: {message}" if code and message else str(error)
-
-    else:
-        return str(error)
+    return str(error)
 
 
-def _update_feature(
-    layer: FeatureLayer,
-    feature: dict[str, Any],
-) -> bool:
+# ---------------------------------------------------------------------------
+# _EsriSession — authentication and raw HTTP
+# ---------------------------------------------------------------------------
 
-    if type(feature) is not dict:
-        logging.error("Feature must be a dict.")
-        return False
 
-    update_result = layer.edit_features(updates=[feature])
+class _EsriSession:
+    """
+    Handles token-based authentication against an ArcGIS Portal and exposes
+    thin get/post helpers that attach the token automatically.
 
-    if _check_feature_update_success(update_result):
-        return True
-    else:
-        return False
+    Tokens are refreshed automatically when they are within
+    _TOKEN_REFRESH_MARGIN_MS milliseconds of expiry.
+    """
+
+    _TOKEN_REFRESH_MARGIN_MS = 60_000  # re-authenticate 1 minute before expiry
+
+    def __init__(
+        self,
+        portal_url: str,
+        username: str,
+        password: str,
+    ) -> None:
+        self._portal_url = portal_url.rstrip("/")
+        self._username = username
+        self._password = password
+
+        self._token: str | None = None
+        self._token_expires_ms: int = 0
+
+        self._http = requests.Session()
+        # The Referer header must match the value used during token generation.
+        # Federated ArcGIS Enterprise servers validate portal tokens by checking
+        # this header against the referer the token was issued for.
+        self._http.headers.update({"Referer": self._portal_url})
+
+    # ------------------------------------------------------------------
+    # Token management
+    # ------------------------------------------------------------------
+
+    def _token_is_valid(self) -> bool:
+        if self._token is None:
+            return False
+        now_ms = int(time.time() * 1000)
+        return now_ms < (self._token_expires_ms - self._TOKEN_REFRESH_MARGIN_MS)
+
+    def _refresh_token(self) -> None:
+        url = f"{self._portal_url}/sharing/rest/generateToken"
+        resp = self._http.post(
+            url,
+            data={
+                "username": self._username,
+                "password": self._password,
+                "client": "referer",
+                "referer": self._portal_url,
+                "expiration": 60,
+                "f": "json",
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if "error" in data:
+            raise RuntimeError(f"ArcGIS token generation failed: {data['error']}")
+        self._token = data["token"]
+        self._token_expires_ms = int(data["expires"])
+        logging.debug("ArcGIS token refreshed.")
+
+    def _ensure_token(self) -> None:
+        if not self._token_is_valid():
+            self._refresh_token()
+
+    # ------------------------------------------------------------------
+    # HTTP helpers
+    # ------------------------------------------------------------------
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @property
+    def portal_url(self) -> str:
+        return self._portal_url
+
+    def get(self, url: str, params: dict | None = None) -> dict:
+        self._ensure_token()
+        all_params: dict = {"f": "json", "token": self._token}
+        if params:
+            all_params.update(params)
+        resp = self._http.get(url, params=all_params, timeout=60)
+        resp.raise_for_status()
+        result = resp.json()
+        if isinstance(result, dict) and "error" in result:
+            raise RuntimeError(f"ArcGIS REST error from GET {url}: {result['error']}")
+        return result
+
+    def post(self, url: str, data: dict | None = None) -> dict:
+        self._ensure_token()
+        all_data: dict = {"f": "json", "token": self._token}
+        if data:
+            all_data.update(data)
+        resp = self._http.post(url, data=all_data, timeout=60)
+        resp.raise_for_status()
+        result = resp.json()
+        if isinstance(result, dict) and "error" in result:
+            raise RuntimeError(f"ArcGIS REST error from POST {url}: {result['error']}")
+        return result
+
+
+# ---------------------------------------------------------------------------
+# Internal data classes
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _PortalItem:
+    """Lightweight representation of a portal content item."""
+
+    item_id: str
+    url: str
+    title: str
+    description: str | None
+    owner: str
+
+
+# ---------------------------------------------------------------------------
+# ToolboxFeatureService
+# ---------------------------------------------------------------------------
 
 
 class ToolboxFeatureService:
-    def __init__(self, gis: "ToolboxGIS", item: Item):
+
+    def __init__(self, gis: "ToolboxGIS", item: _PortalItem) -> None:
 
         if not gis:
             raise ValueError("GIS object is required.")
@@ -120,245 +220,246 @@ class ToolboxFeatureService:
         self._gis = gis
         self._item = item
 
-        self.id = item.id
+        self.id = item.item_id
         self.url = item.url
         self.name = item.title
         self.description = item.description
 
-        self._flc = FeatureLayerCollection.fromitem(item)
+    # ------------------------------------------------------------------
+    # Metadata
+    # ------------------------------------------------------------------
 
     def update_metadata(
         self,
-        description=None,
-        tags=None,
+        description: str | None = None,
+        tags: list[str] | None = None,
     ) -> None:
-
-        item_properties = {}
-
+        item_properties: dict = {}
         if description:
             item_properties["description"] = description
-
         if tags:
             item_properties["tags"] = ",".join(tags)
+        if not item_properties:
+            return
+        url = (
+            f"{self._gis._session.portal_url}/sharing/rest/content"
+            f"/users/{self._item.owner}/items/{self._item.item_id}/update"
+        )
+        self._gis._session.post(url, data=item_properties)
 
-        if item_properties:
-            self._item.update(item_properties=item_properties)
+    # ------------------------------------------------------------------
+    # Schema changes
+    # ------------------------------------------------------------------
+
+    @property
+    def _admin_url(self) -> str:
+        """Return the admin variant of the feature service URL.
+
+        ArcGIS Enterprise requires schema-change operations (addToDefinition,
+        updateDefinition) to be sent to the admin endpoint, which inserts
+        'admin/' after '/rest/' in the service URL.
+
+        e.g. …/server/rest/services/Hosted/svc/FeatureServer
+          -> …/server/rest/admin/services/Hosted/svc/FeatureServer
+        """
+        import re
+
+        return re.sub(r"(/rest/)", r"/rest/admin/", self.url, count=1)
 
     def add_table(self, table_definition: dict) -> "ToolboxTable | None":
 
         if not table_definition:
             logging.error("Table definition is required.")
             return None
-
         if "name" not in table_definition:
             logging.error("Table definition must include a name.")
             return None
-
         if "id" in table_definition:
-            logging.error("Table definition should not include an id. It will be assigned automatically.")
+            logging.error("Table definition should not include an id.")
             return None
-
         if "geometry" in table_definition:
-            logging.error("Table definition should not include geometry. Tables do not have geometry.")
+            logging.error("Table definition should not include geometry.")
             return None
 
         table_name = table_definition["name"]
-
-        table_definition_with_id = table_definition.copy()
-        table_definition_with_id["id"] = self.next_layer_id()
-
-        res = self._flc.manager.add_to_definition(
-            {
-                "tables": [
-                    table_definition,
-                ]
-            }
+        res = self._gis._session.post(
+            f"{self._admin_url}/addToDefinition",
+            data={
+                "addToDefinition": json.dumps({"tables": [table_definition]}),
+                "async": "false",
+            },
         )
-
         if _check_schema_change_success(res):
             return self.get_table_by_name(table_name)
-        else:
-            logging.error("Failed to add table to feature service.")
-            return None
+        logging.error("Failed to add table to feature service.")
+        return None
 
     def add_layer(self, layer_definition: dict) -> "ToolboxLayer | None":
 
         if not layer_definition:
             logging.error("Layer definition is required.")
             return None
-
         if "name" not in layer_definition:
             logging.error("Layer definition must include a name.")
             return None
-
         if "id" in layer_definition:
-            logging.error("Layer definition should not include an id. It will be assigned automatically.")
+            logging.error("Layer definition should not include an id.")
             return None
-
         if "geometryType" not in layer_definition:
             logging.error("Layer definition must include geometryType.")
             return None
 
         layer_name = layer_definition["name"]
+        layer_def_with_id = layer_definition.copy()
+        layer_def_with_id["id"] = self.next_layer_id()
 
-        layer_definition_with_id = layer_definition.copy()
-        layer_definition_with_id["id"] = self.next_layer_id()
-
-        modification = {
-            "layers": [
-                layer_definition_with_id,
-            ]
-        }
-
-        # with open("last_layer_definition.json", "w") as f:
-        #     import json
-        #     json.dump(modification, f, indent=4)
-
-        add_result = self._flc.manager.add_to_definition(modification)
-
+        add_result = self._gis._session.post(
+            f"{self._admin_url}/addToDefinition",
+            data={
+                "addToDefinition": json.dumps({"layers": [layer_def_with_id]}),
+                "async": "false",
+            },
+        )
         if _check_schema_change_success(add_result):
             return self.get_layer_by_name(layer_name)
-        else:
-            logging.error("Failed to add layer to feature service.")
-            return None
+        logging.error("Failed to add layer to feature service.")
+        return None
+
+    def update_definition(self, definition: dict) -> bool:
+        res = self._gis._session.post(
+            f"{self._admin_url}/updateDefinition",
+            data={
+                "updateDefinition": json.dumps(definition),
+                "async": "false",
+            },
+        )
+        return _check_schema_change_success(res)
+
+    # ------------------------------------------------------------------
+    # Sharing
+    # ------------------------------------------------------------------
 
     def share(self, groups: list[str]) -> bool:
-
         if not groups:
             return True
-
         group_ids: list[str] = []
-
         for gname in groups:
-
             group_id = self._gis.find_group(gname)
-
             if group_id is None:
                 logging.error(f"Failed to find group: {gname}")
             else:
                 group_ids.append(group_id)
 
-        res = self._item.share(groups=group_ids)
+        url = (
+            f"{self._gis._session.portal_url}/sharing/rest/content"
+            f"/users/{self._item.owner}/items/{self._item.item_id}/share"
+        )
+        self._gis._session.post(
+            url,
+            data={
+                "everyone": "false",
+                "org": "false",
+                "groups": ",".join(group_ids),
+            },
+        )
+        return len(group_ids) == len(groups)
 
-        return bool(res) and len(group_ids) == len(groups)
+    # ------------------------------------------------------------------
+    # Layer / table access
+    # ------------------------------------------------------------------
 
-    def get_layer_by_name(self, layer_name: str):
-        for lyr in self._flc.layers or []:
-            # properties can be dict-like or object-like
-            prop_name = getattr(lyr.properties, "name", None)
-            if prop_name is None and isinstance(lyr.properties, dict):
-                prop_name = lyr.properties.get("name")
-            if prop_name == layer_name:
-                return ToolboxLayer(
-                    feature_layer=lyr,
-                    gis=self._gis,
-                )
+    def _service_info(self) -> dict:
+        return self._gis._session.get(self.url)
+
+    def get_layer_by_name(self, layer_name: str) -> "ToolboxLayer | None":
+        info = self._service_info()
+        for lyr in info.get("layers") or []:
+            if lyr.get("name") == layer_name:
+                layer_url = f"{self.url}/{lyr['id']}"
+                return self._gis.get_layer(layer_url, read_only=False)
         return None
 
-    def get_table_by_name(self, table_name: str, read_only: bool = True) -> "ToolboxTable | None":
-        for tbl in self._flc.tables or []:
-            # properties can be dict-like or object-like
-            prop_name = getattr(tbl.properties, "name", None)
-            if prop_name is None and isinstance(tbl.properties, dict):
-                prop_name = tbl.properties.get("name")
-            if prop_name == table_name:
-                return ToolboxTable(
-                    gis=self._gis,
-                    table=tbl,
-                )
+    def get_table_by_name(self, table_name: str) -> "ToolboxTable | None":
+        info = self._service_info()
+        for tbl in info.get("tables") or []:
+            if tbl.get("name") == table_name:
+                table_url = f"{self.url}/{tbl['id']}"
+                return self._gis.get_table(table_url, read_only=False)
         return None
 
     def next_layer_id(self) -> int:
+        info = self._service_info()
         ids: list[int] = []
-        for lyr in (self._flc.layers or []) + (self._flc.tables or []):
+        for entry in (info.get("layers") or []) + (info.get("tables") or []):
             try:
-                ids.append(int(getattr(lyr.properties, "id")))
-            except Exception:
-                try:
-                    if isinstance(lyr.properties, dict) and "id" in lyr.properties:
-                        ids.append(int(lyr.properties["id"]))
-                except Exception:
-                    pass
+                ids.append(int(entry["id"]))
+            except (KeyError, TypeError, ValueError):
+                pass
         return (max(ids) + 1) if ids else 0
+
+
+# ---------------------------------------------------------------------------
+# ToolboxRow
+# ---------------------------------------------------------------------------
 
 
 class ToolboxRow:
 
-    def __init__(
-        self,
-        data: dict[str, Any],
-    ) -> None:
-
+    def __init__(self, data: dict[str, Any]) -> None:
         if data is None:
             raise Exception("Row data cannot be None.")
-
         self._data = data
 
     def __getitem__(self, key):
         return self._data[key]
 
     def __setitem__(self, key, value):
-
         if not ToolboxGIS.verify_attribute_value(value):
             raise ValueError(f"Attribute value {value} is invalid.")
-
         self._data[key] = value
 
     def to_dict(self) -> dict[str, Any]:
         return self._data
 
 
-class ToolboxFeatureCentroid:
-    def __init__(
-        self,
-        x: float,
-        y: float,
-    ) -> None:
+# ---------------------------------------------------------------------------
+# ToolboxFeatureCentroid / ToolboxFeature
+# ---------------------------------------------------------------------------
 
+
+class ToolboxFeatureCentroid:
+    def __init__(self, x: float, y: float) -> None:
         if not isinstance(x, (int, float)):
             raise ValueError("Centroid x coordinate must be a number.")
-
         if not isinstance(y, (int, float)):
             raise ValueError("Centroid y coordinate must be a number.")
-
         self.x = float(x)
         self.y = float(y)
 
 
 class ToolboxFeature:
 
-    def __init__(
-        self,
-        data: dict[str, Any],
-        read_only: bool,
-    ) -> None:
+    def __init__(self, data: dict[str, Any], read_only: bool) -> None:
 
         geometry = data.get("geometry", None)
         attributes = data.get("attributes", None)
 
         if geometry is None:
             raise Exception("Geometry cannot be None.")
-
         if "spatialReference" not in geometry:
             raise Exception("Geometry does not have a spatial reference.")
-
         if "wkid" not in geometry["spatialReference"]:
             raise Exception("Geometry spatial reference does not have a wkid.")
-
         if attributes is None:
             raise Exception("Attributes cannot be None.")
 
         self.epsg = geometry["spatialReference"]["wkid"]
-
         self._read_only = read_only
-
         self._attributes = attributes
         self._geometry = geometry
 
         centroid_dict = attributes.get("centroid", None)
-
         self.centroid: ToolboxFeatureCentroid | None = None
-
         if centroid_dict is not None and isinstance(centroid_dict, dict) and "x" in centroid_dict and "y" in centroid_dict:
             self.centroid = ToolboxFeatureCentroid(
                 x=centroid_dict["x"],
@@ -372,27 +473,21 @@ class ToolboxFeature:
         return self._read_only
 
     def to_geojson(self) -> dict[str, Any] | None:
-
         if not self._geometry:
             logging.error("Feature geometry is not defined.")
             return None
-
         if not self._attributes:
             logging.error("Feature attributes are not defined.")
             return None
-
         if self.geometry_definition != "polygon":
-            logging.error(f"Unsupported geometry type for GeoJSON conversion: " f"{self.geometry_definition}")
+            logging.error(f"Unsupported geometry type for GeoJSON conversion: {self.geometry_definition}")
             return None
-
         esri_geometry = self._geometry
         rings = esri_geometry.get("rings", None)
         if rings is None:
             logging.error("Polygon geometry does not have 'rings' property.")
             return None
-
         geojson_geometry = esri_rings_to_geojson_geometry(esri_geometry)
-
         return {
             "type": "Feature",
             "geometry": geojson_geometry,
@@ -400,7 +495,6 @@ class ToolboxFeature:
         }
 
     def clone_with_attributes(self) -> "ToolboxFeature":
-
         return ToolboxFeature(
             data={
                 "geometry": deepcopy(self._geometry),
@@ -410,7 +504,6 @@ class ToolboxFeature:
         )
 
     def clone_without_attributes(self) -> "ToolboxFeature":
-
         return ToolboxFeature(
             data={
                 "geometry": deepcopy(self._geometry),
@@ -425,113 +518,58 @@ class ToolboxFeature:
         geometry: dict[str, Any],
         attributes: dict[str, Any] = {},
     ) -> "ToolboxFeature":
-
-        data = {
-            "geometry": geometry,
-            "attributes": attributes,
-        }
-
         return cls(
-            data=data,
+            data={"geometry": geometry, "attributes": attributes},
             read_only=False,
         )
 
     @classmethod
     def from_geojson(cls, epsg: int, geojson_feature: dict[str, Any]) -> "ToolboxFeature | None":
-
         if not geojson_feature:
             raise ValueError("GeoJSON feature dict is required.")
-
         geometry = geojson_feature.get("geometry", None)
         properties = geojson_feature.get("properties", {})
-
         if geometry is None:
             logging.error("GeoJSON feature must have a geometry.")
             return None
-
         geom_type = geometry.get("type", None)
-
         if geom_type not in ("Point", "MultiPoint", "Polygon", "MultiPolygon", "LineString", "MultiLineString"):
             logging.error(
                 f"Unsupported geometry type: {geom_type}. "
-                f"Only Point, MultiPoint, Polygon, MultiPolygon, LineString, and MultiLineString are supported."
+                f"Only Point, MultiPoint, Polygon, MultiPolygon, LineString, "
+                f"and MultiLineString are supported."
             )
             return None
-
         logging.info(f"Converting GeoJSON {geom_type} to ESRI geometry.")
-
         if geom_type in ("Point", "MultiPoint"):
-            esri_geometry = geojson_feature_to_esri_point(
-                feature=geojson_feature,
-                wkid=epsg,
-            )
+            esri_geometry = geojson_feature_to_esri_point(feature=geojson_feature, wkid=epsg)
         elif geom_type in ("Polygon", "MultiPolygon"):
-            esri_geometry = geojson_feature_to_esri_polygon(
-                feature=geojson_feature,
-                wkid=epsg,
-                outer_rings_cw=True,
-            )
+            esri_geometry = geojson_feature_to_esri_polygon(feature=geojson_feature, wkid=epsg, outer_rings_cw=True)
         elif geom_type in ("LineString", "MultiLineString"):
-            esri_geometry = geojson_feature_to_esri_polyline(
-                feature=geojson_feature,
-                wkid=epsg,
-            )
+            esri_geometry = geojson_feature_to_esri_polyline(feature=geojson_feature, wkid=epsg)
         else:
-            raise ValueError(
-                f"Unsupported geometry type: {geom_type}. "
-                f"Only Point, MultiPoint, Polygon, MultiPolygon, LineString, and MultiLineString are supported."
-            )
-
-        data = {
-            "geometry": esri_geometry,
-            "attributes": properties,
-        }
-
+            raise ValueError(f"Unsupported geometry type: {geom_type}.")
         return cls(
-            data=data,
+            data={"geometry": esri_geometry, "attributes": properties},
             read_only=False,
         )
 
     @classmethod
     def from_geojson_list(cls, epsg: int, geojson_features: list[dict[str, Any]]) -> "ToolboxFeature":
-
         if not geojson_features:
             raise ValueError("GeoJSON feature list is required.")
-
-        esri_geometry = geojson_features_to_esri_multipart_polygon(
-            features=geojson_features,
-            wkid=epsg,
-            outer_rings_cw=True,
-        )
-
-        data = {
-            "geometry": esri_geometry,
-            "attributes": {},
-        }
-
+        esri_geometry = geojson_features_to_esri_multipart_polygon(features=geojson_features, wkid=epsg, outer_rings_cw=True)
         return cls(
-            data=data,
+            data={"geometry": esri_geometry, "attributes": {}},
             read_only=False,
         )
 
     @classmethod
-    def from_dict(
-        cls,
-        data: dict[str, Any],
-        read_only: bool = False,
-    ) -> "ToolboxFeature":
-
-        return cls(
-            data=data,
-            read_only=read_only,
-        )
+    def from_dict(cls, data: dict[str, Any], read_only: bool = False) -> "ToolboxFeature":
+        return cls(data=data, read_only=read_only)
 
     def to_dict(self) -> dict[str, Any]:
-
-        return {
-            "geometry": self._geometry,
-            "attributes": self._attributes,
-        }
+        return {"geometry": self._geometry, "attributes": self._attributes}
 
     def contains(self, key: str) -> bool:
         return key in self._attributes
@@ -540,14 +578,16 @@ class ToolboxFeature:
         return self._attributes[key]
 
     def __setitem__(self, key, value):
-
         if self.read_only:
             raise ValueError("Cannot set attribute on read-only feature.")
-
         if not ToolboxGIS.verify_attribute_value(value):
             raise ValueError(f"Attribute value {value} is invalid.")
-
         self._attributes[key] = value
+
+
+# ---------------------------------------------------------------------------
+# ToolboxTable
+# ---------------------------------------------------------------------------
 
 
 class ToolboxTable:
@@ -555,60 +595,46 @@ class ToolboxTable:
     def __init__(
         self,
         gis: "ToolboxGIS",
-        table: Table,
+        url: str,
         read_only: bool = True,
     ) -> None:
 
         if not gis:
             raise ValueError("GIS object is required.")
-
         if not isinstance(gis, ToolboxGIS):
             raise ValueError("GIS object must be an instance of ToolboxGIS.")
-
-        if not table:
+        if not url:
             raise ValueError("Table URL is required.")
 
-        if not isinstance(table, Table):
-            raise ValueError("Table must be an instance of arcgis.features.Table.")
-
         self.read_only = read_only
-        self.url = table.url
-
+        self.url = url
         self._gis = gis
-        self._table = table
 
-    def add_row(
-        self,
-        **kwargs: Any,
-    ) -> bool:
+    def add_row(self, **kwargs: Any) -> bool:
 
         if not kwargs:
             logging.error("kwargs is required.")
             return False
 
         for key, value in kwargs.items():
-
-            if key.lower() in ("geometry", "objectid", "objectId"):
+            if key.lower() in ("geometry", "objectid", "objectid"):
                 logging.error(f"Attribute {key} is not allowed in table attributes.")
                 return False
-
             if not ToolboxGIS.verify_attribute_name(key):
                 logging.error(f"Attribute name {key} is invalid.")
                 return False
-
             if not ToolboxGIS.verify_attribute_value(value):
                 logging.error(f"Attribute {key} has invalid value: {value}.")
                 return False
 
-        add_result = self._table.edit_features(
-            adds=[{"attributes": kwargs}],
+        add_result = self._gis._session.post(
+            f"{self.url}/applyEdits",
+            data={"adds": json.dumps([{"attributes": kwargs}])},
         )
-
         if _check_feature_add_success(add_result):
             return True
-        else:
-            logging.error("Failed to add row to table.")
-            return False
+        logging.error("Failed to add row to table.")
+        return False
 
     def query(
         self,
@@ -616,36 +642,40 @@ class ToolboxTable:
         out_fields: list[str] = ["*"],
     ) -> list[ToolboxRow] | None:
 
-        result = self._table.query(
-            where=where,
-            out_fields=out_fields,
-            return_geometry=False,
+        out_fields_str = ",".join(out_fields) if isinstance(out_fields, list) else out_fields
+        result = self._gis._session.post(
+            f"{self.url}/query",
+            data={
+                "where": where,
+                "outFields": out_fields_str,
+                "returnGeometry": "false",
+            },
         )
-
         if result is None:
             logging.error("Failed to query table.")
             return None
+        features = result.get("features", [])
+        return [ToolboxRow(f["attributes"]) for f in features]
 
-        return [ToolboxRow(feature.attributes) for feature in result.features]
-
-    def update_row(
-        self,
-        toolbox_row: ToolboxRow,
-    ) -> bool:
+    def update_row(self, toolbox_row: ToolboxRow) -> bool:
 
         if toolbox_row is None:
             logging.error("ToolboxRow is required.")
             return False
 
-        update_result = self._table.edit_features(
-            updates=[{"attributes": toolbox_row.to_dict()}],
+        update_result = self._gis._session.post(
+            f"{self.url}/applyEdits",
+            data={"updates": json.dumps([{"attributes": toolbox_row.to_dict()}])},
         )
-
         if _check_feature_update_success(update_result):
             return True
-        else:
-            logging.error("Failed to update row in table.")
-            return False
+        logging.error("Failed to update row in table.")
+        return False
+
+
+# ---------------------------------------------------------------------------
+# ToolboxLayer
+# ---------------------------------------------------------------------------
 
 
 class ToolboxLayer:
@@ -653,32 +683,32 @@ class ToolboxLayer:
     def __init__(
         self,
         gis: "ToolboxGIS",
-        feature_layer: FeatureLayer,
+        url: str,
+        geometry_type_esri: str,
+        spatial_reference: dict,
         read_only: bool = True,
     ) -> None:
 
         if not gis:
             raise ValueError("GIS object is required.")
-
         if not isinstance(gis, ToolboxGIS):
             raise ValueError("GIS object must be an instance of ToolboxGIS.")
-
-        if not feature_layer:
-            raise ValueError("Feature layer is required.")
+        if not url:
+            raise ValueError("Feature layer URL is required.")
 
         self._gis = gis
-        self._feature_layer = feature_layer
-        self.url = feature_layer.url
-
-        self.geometry_definition: GeometryDefinition = GeometryDefinition.from_esri_type(
-            feature_layer.properties.geometryType,
-        )
-
-        self.epsg_valid, self.epsg = self._gis.get_layer_epsg(
-            self._feature_layer,
-        )
-
+        self.url = url
         self._read_only = read_only
+
+        self.geometry_definition = GeometryDefinition.from_esri_type(geometry_type_esri)
+
+        wkid = spatial_reference.get("wkid") if spatial_reference else None
+        if wkid is not None:
+            self.epsg_valid = True
+            self.epsg: int | None = int(wkid)
+        else:
+            self.epsg_valid = False
+            self.epsg = None
 
     @property
     def read_only(self) -> bool:
@@ -689,24 +719,22 @@ class ToolboxLayer:
         if self.read_only:
             logging.error("Cannot delete features from a read-only layer.")
             return False
-
         if not where:
             logging.error("Where clause is required to delete features.")
             return False
-
         if where.lower() in ("1=1", "objectid > 0", "objectid >= 0"):
-            logging.error("Refusing to delete all features in the layer. Please provide a more restrictive where clause.")
+            logging.error("Refusing to delete all features in the layer. " "Please provide a more restrictive where clause.")
             return False
 
         logging.info(f"Deleting features from layer {self.url} with where clause: {where}")
-
-        delete_result = self._feature_layer.delete_features(where=where)
-
+        delete_result = self._gis._session.post(
+            f"{self.url}/deleteFeatures",
+            data={"where": where},
+        )
         if _check_feature_delete_success(delete_result):
             return True
-        else:
-            logging.error("Failed to delete features from layer.")
-            return False
+        logging.error("Failed to delete features from layer.")
+        return False
 
     def get_features(
         self,
@@ -721,43 +749,89 @@ class ToolboxLayer:
         if required_epsg is not None and not isinstance(required_epsg, int):
             logging.error("Required EPSG code must be an integer.")
             return None
-
         if not self.epsg_valid or self.epsg is None:
-            logging.error("Workspace feature layer does not have a valid EPSG code.")
+            logging.error("Feature layer does not have a valid EPSG code.")
             return None
 
-        if self.epsg == required_epsg:
-            result = self._feature_layer.query(
-                where=where,
-                out_fields=out_fields,
-                return_geometry=return_geometry,
-                return_centroid=return_centroid,
-            )
-        else:
+        out_fields_str = ",".join(out_fields) if isinstance(out_fields, list) else out_fields
 
+        query_data: dict = {
+            "where": where,
+            "outFields": out_fields_str,
+            "returnGeometry": str(return_geometry).lower(),
+            "returnCentroid": str(return_centroid).lower(),
+            "outSR": str(required_epsg),
+        }
+
+        if self.epsg != required_epsg:
             datum_transformation_epsg = self._gis.get_datum_transformation_epsg(
                 source_epsg=self.epsg,
                 target_epsg=required_epsg,
             )
+            query_data["inSR"] = str(self.epsg)
+            if datum_transformation_epsg is not None:
+                query_data["datumTransformation"] = str(datum_transformation_epsg)
 
-            result = self._feature_layer.query(
-                where=where,
-                out_fields=out_fields,
-                in_sr=self.epsg,
-                out_sr=str(required_epsg),  # ESRI type hint is wrong, it should accept int or str
-                datum_transformation=datum_transformation_epsg,
-                return_geometry=return_geometry,
-                return_centroid=return_centroid,
-            )
+        result = self._gis._session.post(f"{self.url}/query", data=query_data)
 
         if result is None:
             logging.error("Failed to query layer.")
             return None
 
-        if not result.features:
+        features = result.get("features", [])
+
+        if not features:
             return []
 
-        return [ToolboxFeature(data=feature.as_dict, read_only=read_only) for feature in result.features]
+        response_sr = result.get("spatialReference")
+
+        if response_sr is None:
+            logging.error("Query response did not include a top-level spatialReference.")
+            return None
+
+        toolbox_features: list[ToolboxFeature] = []
+
+        for f in features:
+
+            if "attributes" not in f or f["attributes"] is None:
+                logging.error("Feature is missing attributes in query result.")
+                return None
+
+            attributes = f["attributes"]
+
+            if return_centroid:
+
+                if "centroid" not in f or f["centroid"] is None:
+                    logging.error("Feature is missing centroid in query result.")
+                    return None
+
+                centroid = dict(f["centroid"])
+
+                centroid["spatialReference"] = response_sr
+
+                attributes["centroid"] = centroid
+
+            if return_geometry:
+
+                if "geometry" not in f or f["geometry"] is None:
+                    logging.error("Feature is missing geometry in query result.")
+                    return None
+
+                geometry = dict(f["geometry"])
+
+                geometry["spatialReference"] = response_sr
+
+            toolbox_feature = ToolboxFeature(
+                data={
+                    "geometry": geometry,
+                    "attributes": attributes,
+                },
+                read_only=read_only,
+            )
+
+            toolbox_features.append(toolbox_feature)
+
+        return toolbox_features
 
     def get_features_within_bbox(
         self,
@@ -775,10 +849,8 @@ class ToolboxLayer:
         if self.epsg is None or required_epsg is None:
             logging.error("EPSG code is required for both workspace layer and required_epsg.")
             return None
-
         if self.epsg != required_epsg:
-            # investigate if this can be supported.
-            logging.error("Layer EPSG code does not match required_epsg." " This method requires both to be the same.")
+            logging.error("Layer EPSG code does not match required_epsg. " "This method requires both to be the same.")
             return None
 
         extent = {
@@ -789,18 +861,15 @@ class ToolboxLayer:
             "spatialReference": {"wkid": required_epsg},
         }
 
-        logging.info(f"Querying for features within geometry from layer {self.url} bounding box: {extent}.")
+        logging.info(f"Querying for features within geometry from layer {self.url} " f"bounding box: {extent}.")
 
         output_features = self._query_bbox(
             envelope=extent,
-            layer_url=self.url,
             in_sr=self.epsg,
             out_sr=required_epsg,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
-            use_tile_mode=False,
-            quantization_tolerance=None,  # adjust as needed for performance/accuracy
         )
 
         if output_features is None:
@@ -809,16 +878,13 @@ class ToolboxLayer:
 
         for f in output_features:
             if "geometry" in f and f["geometry"] is not None:
-                f["geometry"]["spatialReference"] = {
-                    "wkid": required_epsg,
-                }
+                f["geometry"]["spatialReference"] = {"wkid": required_epsg}
 
         return [ToolboxFeature(data=f, read_only=read_only) for f in output_features]
 
     def _query_bbox(
         self,
         envelope: dict,
-        layer_url: str,
         in_sr: int,
         out_sr: int,
         out_fields: list[str] = ["*"],
@@ -827,88 +893,47 @@ class ToolboxLayer:
         use_tile_mode: bool = False,
         quantization_tolerance: float | None = None,
     ) -> list[dict] | None:
-        """
-        Fast bbox query against ArcGIS FeatureServer using GIS connection.
 
-        Parameters
-        ----------
-        gis : arcgis.gis.GIS
-            Authenticated GIS object (token handled automatically)
+        out_fields_str = ",".join(out_fields) if isinstance(out_fields, list) else out_fields
 
-        envelope : dict
-            {
-                "xmin": ...,
-                "ymin": ...,
-                "xmax": ...,
-                "ymax": ...,
-                "spatialReference": {"wkid": 5071}
-            }
-
-        layer_url : str
-            Feature layer query endpoint (must end with /query)
-
-        out_fields : str
-            Comma-separated fields
-
-        return_geometry : bool
-            Whether to return polygon geometry
-
-        return_centroid : bool
-            Whether to return centroid
-
-        use_tile_mode : bool
-            Enables web-map tile optimization
-
-        quantization_tolerance : float | None
-            If set, enables geometry simplification for speed
-        """
-
-        params = {
-            "f": "json",
+        params: dict = {
             "where": "1=1",
             "geometryType": "esriGeometryEnvelope",
-            "geometry": envelope,
+            "geometry": json.dumps(envelope),
             "spatialRel": "esriSpatialRelIntersects",
-            "inSR": in_sr,
-            "outSR": out_sr,
-            "returnGeometry": return_geometry,
-            "returnCentroid": return_centroid,
-            "outFields": out_fields,
+            "inSR": str(in_sr),
+            "outSR": str(out_sr),
+            "returnGeometry": str(return_geometry).lower(),
+            "returnCentroid": str(return_centroid).lower(),
+            "outFields": out_fields_str,
         }
 
-        # optional speed mode (web-map style)
         if use_tile_mode:
             params["resultType"] = "tile"
             params["returnExceededLimitFeatures"] = "false"
 
-        # optional geometry simplification
         if quantization_tolerance is not None:
-            params["quantizationParameters"] = {
-                "extent": envelope,
-                "mode": "view",
-                "originPosition": "upperLeft",
-                "tolerance": quantization_tolerance,
-            }
+            params["quantizationParameters"] = json.dumps(
+                {
+                    "extent": envelope,
+                    "mode": "view",
+                    "originPosition": "upperLeft",
+                    "tolerance": quantization_tolerance,
+                }
+            )
 
-        data = self._gis._gis._con.get(
-            layer_url + "/query",
-            params=params,
-        )
+        data = self._gis._session.get(f"{self.url}/query", params=params)
 
         if type(data) is not dict:
             logging.error("Unexpected response type from query: " + str(type(data)))
             return None
-
         if "features" not in data:
             logging.error("No 'features' key in query response. Response keys: " + ", ".join(data.keys()))
             return None
-
         features = data["features"]
-
         if type(features) is not list:
             logging.error("Unexpected 'features' type in query response: " + str(type(features)))
             return None
-
         return features
 
     def get_single_feature(
@@ -921,8 +946,7 @@ class ToolboxLayer:
         read_only: bool = True,
     ) -> ToolboxFeature | None:
 
-        logging.info(f"Querying for single feature from layer {self._feature_layer.url} with where clause: {where}")
-
+        logging.info(f"Querying for single feature from layer {self.url} with where clause: {where}")
         features = self.get_features(
             required_epsg=required_epsg,
             out_fields=out_fields,
@@ -931,124 +955,99 @@ class ToolboxLayer:
             return_centroid=return_centroid,
             read_only=read_only,
         )
-
         if not features or len(features) == 0:
             logging.error("No features found.")
             return None
-
         if len(features) > 1:
             logging.error("Multiple features found.")
             return None
-
         return features[0]
 
-    def add_feature(
-        self,
-        feature: ToolboxFeature,
-    ) -> bool:
-
+    def add_feature(self, feature: ToolboxFeature) -> bool:
         return self.add_features([feature])
 
-    def add_features(
-        self,
-        features: list[ToolboxFeature],
-    ) -> bool:
+    def add_features(self, features: list[ToolboxFeature]) -> bool:
 
         if self.read_only:
             logging.error("Cannot add features to read-only layer.")
             return False
-
         if not features:
             logging.error("Features list cannot be empty.")
             return False
 
         features_dicts = [feature.to_dict() for feature in features]
-
-        add_result = self._feature_layer.edit_features(
-            adds=features_dicts,
+        add_result = self._gis._session.post(
+            f"{self.url}/applyEdits",
+            data={"adds": json.dumps(features_dicts)},
         )
-
         if _check_feature_add_success(add_result):
             return True
-        else:
-            return False
+        return False
 
-    def update_feature(
-        self,
-        feature: ToolboxFeature,
-    ) -> bool:
+    def update_feature(self, feature: ToolboxFeature) -> bool:
 
         if self.read_only:
             logging.error("Cannot update feature on read-only layer.")
             return False
-
         if feature is None:
             logging.error("Feature cannot be None.")
             return False
 
-        return _update_feature(
-            layer=self._feature_layer,
-            feature=feature.to_dict(),
+        update_result = self._gis._session.post(
+            f"{self.url}/applyEdits",
+            data={"updates": json.dumps([feature.to_dict()])},
         )
+        if _check_feature_update_success(update_result):
+            return True
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Geodesy — datum transformation lookup
+# ---------------------------------------------------------------------------
 
 
 class Geodesy:
 
     def __init__(
         self,
-        gis: GIS,
+        session: _EsriSession,
         datum_transformation_lookup_table_url: str | None = None,
         use_datum_transformation_lookup_table: bool = True,
-    ):
+    ) -> None:
 
         if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
-            raise ValueError("Datum transformation feature table URL is required when using datum transformation lookup.")
+            raise ValueError("Datum transformation feature table URL is required " "when using datum transformation lookup.")
 
-        self.gis = gis
-
+        self._session = session
         self.use_datum_transformation_lookup_table = use_datum_transformation_lookup_table
         self.datum_transformation_lookup_table_url = datum_transformation_lookup_table_url
-
         self.datum_transformation_epsg_cache: dict[tuple[int, int], int] = {}
 
-    def get_epsg(self, spatial_ref) -> tuple[bool, int | None]:
-
+    def get_epsg_from_spatial_ref(self, spatial_ref: dict | None) -> tuple[bool, int | None]:
         if spatial_ref is None:
             return False, None
-
-        epsg = getattr(spatial_ref, "factoryCode", None)
-        authority = getattr(spatial_ref, "authority", None)
-
-        if isinstance(epsg, int) and epsg > 0 and authority == "EPSG":
-            return True, epsg
-
-        if isinstance(epsg, int) and epsg > 0 and authority is None:
-            return True, epsg
-
-        wkid = getattr(spatial_ref, "wkid", None)
-
-        if isinstance(wkid, int) and wkid > 0:
-            return True, wkid
-
-        return False, None
-
-    def get_layer_epsg(self, layer: FeatureLayer) -> tuple[bool, int | None]:
-
-        if layer is None:
+        wkid = spatial_ref.get("wkid") or spatial_ref.get("latestWkid")
+        if wkid is None:
             return False, None
+        return True, int(wkid)
 
-        spatial_ref = layer.properties.spatialReference
-
-        return self.get_epsg(spatial_ref)
+    def get_layer_epsg(self, layer_url: str) -> tuple[bool, int | None]:
+        try:
+            info = self._session.get(layer_url)
+        except Exception as e:
+            logging.error(f"Failed to retrieve layer info from {layer_url}: {e}")
+            return False, None
+        spatial_ref = info.get("spatialReference")
+        return self.get_epsg_from_spatial_ref(spatial_ref)
 
     def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
 
         if not self.use_datum_transformation_lookup_table:
-            logging.warning("Datum transformation lookup table is disabled. Proceeding with default transformation.")
+            logging.warning("Datum transformation lookup table is disabled. " "Proceeding with default transformation.")
             return None
 
         key = (source_epsg, target_epsg)
-
         if key in self.datum_transformation_epsg_cache:
             return self.datum_transformation_epsg_cache[key]
 
@@ -1058,61 +1057,57 @@ class Geodesy:
         )
 
         if datum_transformation_epsg is None:
-
-            logging.warning(f"Failed to get datum transformation from EPSG:{source_epsg} to EPSG:{target_epsg}.")
-
-            logging.warning(f"Trying to retrieve transformation from EPSG:{target_epsg} to EPSG:{source_epsg}.")
-
+            logging.warning(f"Failed to get datum transformation from EPSG:{source_epsg} " f"to EPSG:{target_epsg}.")
+            logging.warning(f"Trying to retrieve transformation from EPSG:{target_epsg} " f"to EPSG:{source_epsg}.")
             datum_transformation_epsg = self._query_datum_transformation(
                 source_epsg=target_epsg,
                 target_epsg=source_epsg,
             )
-
             if datum_transformation_epsg is None:
                 logging.error("Failed to get datum transformation for workspace geometry projection.")
                 return None
 
         logging.info(f"Transformation EPSG code: {datum_transformation_epsg}")
-
         self.datum_transformation_epsg_cache[key] = datum_transformation_epsg
-
         return datum_transformation_epsg
 
     def _query_datum_transformation(self, source_epsg: int, target_epsg: int) -> int | None:
 
-        datum_transformation_table = FeatureLayer(
-            self.datum_transformation_lookup_table_url,
-            self.gis,
-        )
-
         where = f"from_epsg = {source_epsg} AND to_epsg = {target_epsg}"
-
-        result = datum_transformation_table.query(
-            where=where,
-            out_fields="datum_transformation_epsg",
-            return_geometry=False,
-        )
-
-        if result is None:
-            logging.error("Failed to query datum transformation feature table.")
+        try:
+            result = self._session.post(
+                f"{self.datum_transformation_lookup_table_url}/query",
+                data={
+                    "where": where,
+                    "outFields": "datum_transformation_epsg",
+                    "returnGeometry": "false",
+                },
+            )
+        except Exception as e:
+            logging.error(f"Failed to query datum transformation feature table: {e}")
             return None
 
-        datum_transformations = result.features
+        datum_transformations = result.get("features", [])
 
         if not datum_transformations:
-            logging.warning(f"No datum transformation found for source EPSG {source_epsg} and target EPSG {target_epsg}")
+            logging.warning(f"No datum transformation found for source EPSG {source_epsg} " f"and target EPSG {target_epsg}")
             return None
 
         if len(datum_transformations) > 1:
             return None
 
-        datum_transformation_epsg = datum_transformations[0].attributes.get("datum_transformation_epsg", None)
+        epsg_val = datum_transformations[0].get("attributes", {}).get("datum_transformation_epsg", None)
 
-        if datum_transformation_epsg is None:
-            logging.error("Datum transformation feature does not have a valid datum_transformation_epsg attribute.")
+        if epsg_val is None:
+            logging.error("Datum transformation feature does not have a valid " "datum_transformation_epsg attribute.")
             return None
 
-        return datum_transformation_epsg
+        return epsg_val
+
+
+# ---------------------------------------------------------------------------
+# ToolboxGIS — main entry point
+# ---------------------------------------------------------------------------
 
 
 class ToolboxGIS:
@@ -1129,45 +1124,37 @@ class ToolboxGIS:
         if not arcgis_portal_url or not arcgis_username or not arcgis_password:
             raise ValueError("ArcGIS portal URL, username, or password not set in environment variables.")
 
-        self._gis = GIS(
-            arcgis_portal_url,
-            arcgis_username,
-            arcgis_password,
-            verify_cert=True,
+        self._session = _EsriSession(
+            portal_url=arcgis_portal_url,
+            username=arcgis_username,
+            password=arcgis_password,
         )
 
         logging.info(f"Connected to ArcGIS portal: {arcgis_portal_url} as user: {arcgis_username}")
 
         self._geodesy = Geodesy(
-            gis=self._gis,
+            session=self._session,
             datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
             use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
         )
 
-    @staticmethod
-    def verify_attribute_value(
-        value: Any,
-        allow_none: bool = True,
-    ) -> bool:
+    # ------------------------------------------------------------------
+    # Static validation helpers (unchanged — used by other modules)
+    # ------------------------------------------------------------------
 
+    @staticmethod
+    def verify_attribute_value(value: Any, allow_none: bool = True) -> bool:
         if value is None:
             return allow_none
-
         if not isinstance(value, (str, int, float, datetime, date, bool)):
-
             logging.error(
-                f"Attribute has invalid value type: {type(value)}. "
-                f"Only complex types like dict or list are allowed for table attributes."
+                f"Attribute has invalid value type: {type(value)}. " f"Only primitive types are allowed for table attributes."
             )
             return False
-
         return True
 
     @staticmethod
-    def verify_attribute_name(
-        name: str,
-    ) -> bool:
-
+    def verify_attribute_name(name: str) -> bool:
         if isinstance(name, str) and re.search(r"[^a-zA-Z0-9_]", name):
             logging.error(
                 f"Attribute has invalid value: {name}. Only letters, numbers, "
@@ -1176,38 +1163,50 @@ class ToolboxGIS:
             return False
         return True
 
-    def get_layer_epsg(self, layer: FeatureLayer) -> tuple[bool, int | None]:
+    # ------------------------------------------------------------------
+    # Layer / EPSG helpers
+    # ------------------------------------------------------------------
 
-        return self._geodesy.get_layer_epsg(layer)
+    def get_layer_epsg(self, layer_url: str) -> tuple[bool, int | None]:
+        return self._geodesy.get_layer_epsg(layer_url)
 
     def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
         return self._geodesy.get_datum_transformation_epsg(source_epsg, target_epsg)
 
-    def get_table(self, url: str, read_only=True) -> "ToolboxTable":
+    # ------------------------------------------------------------------
+    # Layer / table access by URL
+    # ------------------------------------------------------------------
 
+    def get_table(self, url: str, read_only: bool = True) -> ToolboxTable:
         if not url:
             raise ValueError("Table URL is required.")
+        return ToolboxTable(gis=self, url=url, read_only=read_only)
 
-        table = Table(url, self._gis)
-
-        return ToolboxTable(
-            gis=self,
-            table=table,
-            read_only=read_only,
-        )
-
-    def get_layer(self, url: str, read_only=True) -> "ToolboxLayer":
-
+    def get_layer(self, url: str, read_only: bool = True) -> ToolboxLayer:
         if not url:
             raise ValueError("Layer URL is required.")
+        try:
+            info = self._session.get(url)
+        except Exception as e:
+            raise RuntimeError(f"Failed to retrieve layer info from {url}: {e}") from e
 
-        feature_layer = FeatureLayer(url, self._gis)
+        geometry_type = info.get("geometryType")
+        spatial_reference = info.get("spatialReference", {})
+
+        if not geometry_type:
+            raise RuntimeError(f"Layer at {url} did not return a geometryType.")
 
         return ToolboxLayer(
             gis=self,
-            feature_layer=feature_layer,
+            url=url,
+            geometry_type_esri=geometry_type,
+            spatial_reference=spatial_reference,
             read_only=read_only,
         )
+
+    # ------------------------------------------------------------------
+    # Feature service management
+    # ------------------------------------------------------------------
 
     def create_feature_service(
         self,
@@ -1231,20 +1230,39 @@ class ToolboxGIS:
             "tags": ",".join(tags),
         }
 
-        item = self._gis.content.create_service(
-            name=name,
-            create_params=create_params,
-            service_type="featureService",
-            folder="",
+        url = f"{self._session.portal_url}/sharing/rest/content/users/{self._session.username}/createService"
+
+        result = self._session.post(
+            url,
+            data={
+                "createParameters": json.dumps(create_params),
+                "outputType": "featureService",
+            },
         )
 
-        if item is None:
+        if not result.get("success"):
             logging.error("Failed to create feature service.")
             return None
 
-        flc = FeatureLayerCollection.fromitem(item)
+        item_id = result.get("itemId")
+        service_url = result.get("serviceurl") or result.get("encodedServiceURL")
 
-        flc.manager.update_definition(
+        if not item_id or not service_url:
+            logging.error("Create service response missing itemId or serviceurl.")
+            return None
+
+        item = _PortalItem(
+            item_id=item_id,
+            url=service_url,
+            title=name,
+            description=description,
+            owner=self._session.username,
+        )
+
+        service = ToolboxFeatureService(gis=self, item=item)
+
+        # enable editor tracking
+        service.update_definition(
             {
                 "editorTrackingInfo": {
                     "enableEditorTracking": True,
@@ -1255,40 +1273,49 @@ class ToolboxGIS:
             }
         )
 
-        return ToolboxFeatureService(
-            gis=self,
-            item=item,
-        )
+        return service
 
     def find_feature_service(self, name: str) -> ToolboxFeatureService | None:
 
-        results = self._gis.content.search(
-            query=f'title:"{name}"',
-            item_type="Feature Layer",
+        url = f"{self._session.portal_url}/sharing/rest/search"
+        result = self._session.get(
+            url,
+            params={
+                "q": f'title:"{name}" AND type:"Feature Service"',
+                "num": 10,
+            },
         )
 
-        for item in results or []:
-            is_match = item.title.lower().strip() == name.lower().strip()
-            logging.info(f"Checking for feature service match: {item.title} == {name} -> {is_match}. {item.url}")
+        for item in result.get("results") or []:
+            is_match = item.get("title", "").lower().strip() == name.lower().strip()
+            logging.info(
+                f"Checking for feature service match: {item.get('title')} == {name} " f"-> {is_match}. {item.get('url')}"
+            )
             if is_match:
-                return ToolboxFeatureService(
-                    gis=self,
-                    item=item,
+                portal_item = _PortalItem(
+                    item_id=item["id"],
+                    url=item["url"],
+                    title=item["title"],
+                    description=item.get("description"),
+                    owner=item.get("owner", self._session.username),
                 )
+                return ToolboxFeatureService(gis=self, item=portal_item)
 
         return None
 
     def find_group(self, name: str) -> str | None:
 
-        matches = self._gis.groups.search(query=name)
+        url = f"{self._session.portal_url}/sharing/rest/community/groups"
+        result = self._session.get(url, params={"q": name, "num": 10})
+        matches = result.get("results") or []
 
         if not matches:
             raise ValueError(f"No group found for: {name}")
 
         if len(matches) > 1:
-            exact = [g for g in matches if g.title == name]
+            exact = [g for g in matches if g.get("title") == name]
             group = exact[0] if exact else matches[0]
         else:
             group = matches[0]
 
-        return group.id
+        return group.get("id")

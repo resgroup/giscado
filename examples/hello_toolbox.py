@@ -14,30 +14,38 @@ def hello_action(context: ToolContext) -> bool:
 
     context.info("Hello from the Hello Tool!")
 
+    context.info("Retrieving input features...")
     input_features = context.get_input_features(return_centroid=True)
 
     if not input_features:
         context.error("No input features provided.")
         return False
 
+    context.info("Input features retrieved successfully.")
+
+    context.info("Retrieving output layer...")
     output_layer = context.get_output_layer("hello_output")
 
     if output_layer is None:
         context.error("Output layer 'hello_output' not found.")
         return False
 
+    context.info("Output layer retrieved successfully.")
+
     all_success = True
 
-    if input_features is None:
-        context.error("Failed to retrieve input features.")
-        return False
+    for index, feature in enumerate(input_features):
 
-    for feature in input_features:
+        context.info(f"Processing feature {index + 1} of {len(input_features)}...")
 
         if feature.centroid is None:
             context.error("Feature centroid is None.")
             all_success = False
             continue
+
+        context.info(f"Feature centroid: {feature.centroid.x}, {feature.centroid.y}")
+
+        context.info("Creating output point feature...")
 
         output_feature = output_layer.new_point(
             x=feature.centroid.x,
@@ -49,6 +57,8 @@ def hello_action(context: ToolContext) -> bool:
             all_success = False
             continue
 
+        context.info("Output feature created successfully.")
+
         output_feature["greeting"] = "Hello from GIScado!"
 
         success = output_layer.add_feature(output_feature)
@@ -56,6 +66,9 @@ def hello_action(context: ToolContext) -> bool:
         if not success:
             all_success = False
             context.error("Failed to add feature to output layer.")
+            continue
+
+        context.info(f"Feature {index + 1} processed successfully.")
 
     return all_success
 
