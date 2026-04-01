@@ -46,9 +46,8 @@ The intended architecture has three separate concerns:
 
 ## Requirements
 
-- Python 3.12–3.13
+- Python
 - ArcGIS Portal (Enterprise or Online) with a user account that has permission to create hosted Feature Services
-- `requests >= 2.32.5`
 
 ## Installation
 
