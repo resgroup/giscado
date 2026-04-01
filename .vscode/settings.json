@@ -12,5 +12,13 @@
   },
   "debug.internalConsoleOptions": "neverOpen",
   "black-formatter.args": ["--line-length=127"],
-  "flake8.args": ["--max-line-length=127", "--extend-ignore=E203"]
+  "flake8.args": [
+    "--max-line-length=127",
+    "--extend-ignore=E203"
+  ],
+  "python.testing.pytestArgs": [
+    "."
+  ],
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestEnabled": true
 }

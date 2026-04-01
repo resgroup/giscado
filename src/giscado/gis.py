@@ -20,60 +20,12 @@ from ._internals.from_geojson import (
     geojson_feature_to_esri_polyline,
 )
 
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-
-def _check_schema_change_success(result) -> bool:
-    if not result:
-        return False
-    return bool(result.get("success"))
-
-
-def _check_feature_add_success(result) -> bool:
-    if not result or not result.get("addResults"):
-        return False
-    for layer_res in result["addResults"]:
-        if not layer_res.get("success", False):
-            logging.error(f"Feature add failed: {_format_error(layer_res.get('error', {}))}")
-            return False
-    return True
-
-
-def _check_feature_delete_success(result) -> bool:
-    if not result:
-        logging.error("No result returned from delete operation.")
-        return False
-    deleteResults = result.get("deleteResults", None)
-    if deleteResults is None:
-        logging.error("No deleteResults in result. Available keys: " + ", ".join(result.keys()))
-        return False
-    for layer_res in result["deleteResults"]:
-        if not layer_res.get("success", False):
-            logging.error(f"Feature delete failed: {_format_error(layer_res.get('error', {}))}")
-            return False
-    return True
-
-
-def _check_feature_update_success(result) -> bool:
-    if not result or not result.get("updateResults"):
-        return False
-    for layer_res in result["updateResults"]:
-        if not layer_res.get("success", False):
-            logging.error(f"Feature update failed: {_format_error(layer_res.get('error', {}))}")
-            return False
-    return True
-
-
-def _format_error(error) -> str:
-    if isinstance(error, dict):
-        message = error.get("message", None)
-        code = error.get("code", None)
-        return f"Error code {code}: {message}" if code and message else str(error)
-    return str(error)
-
+from ._internals.response_checks import (
+    check_schema_change_success as _check_schema_change_success,
+    check_feature_add_success as _check_feature_add_success,
+    check_feature_delete_success as _check_feature_delete_success,
+    check_feature_update_success as _check_feature_update_success,
+)
 
 # ---------------------------------------------------------------------------
 # _EsriSession — authentication and raw HTTP
@@ -423,7 +375,7 @@ class ToolboxRow:
 
 
 # ---------------------------------------------------------------------------
-# ToolboxFeatureCentroid / ToolboxFeature
+# ToolboxFeatureCentroid / ToolboxBoundingBox / ToolboxFeature
 # ---------------------------------------------------------------------------
 
 
@@ -439,13 +391,12 @@ class ToolboxFeatureCentroid:
 
 class ToolboxBoundingBox:
     def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float) -> None:
-
         if not all(isinstance(v, (int, float)) for v in (xmin, ymin, xmax, ymax)):
             raise ValueError("Bounding box coordinates must be numbers.")
-
         if xmax < xmin or ymax < ymin:
-            raise ValueError("Invalid bounding box coordinates: xmax must be >= xmin and ymax must be >= ymin.")
-
+            raise ValueError(
+                "Invalid bounding box coordinates: xmax must be >= xmin and ymax must be >= ymin."
+            )
         self.xmin = float(xmin)
         self.ymin = float(ymin)
         self.xmax = float(xmax)
@@ -551,10 +502,6 @@ class ToolboxFeature:
         max_x = max(xs)
         max_y = max(ys)
 
-        if max_x < min_x or max_y < min_y:
-            logging.error("Calculated invalid bounding box with max < min.")
-            return None
-
         if not all(isinstance(v, (int, float)) for v in (min_x, min_y, max_x, max_y)):
             logging.error("Calculated bounding box has non-numeric coordinates.")
             return None
@@ -563,12 +510,7 @@ class ToolboxFeature:
             logging.error("Calculated bounding box has non-finite coordinates.")
             return None
 
-        return ToolboxBoundingBox(
-            xmin=min_x,
-            ymin=min_y,
-            xmax=max_x,
-            ymax=max_y,
-        )
+        return ToolboxBoundingBox(xmin=min_x, ymin=min_y, xmax=max_x, ymax=max_y)
 
     @staticmethod
     def get_bounding_box_for_features(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
