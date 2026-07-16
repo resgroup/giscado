@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import json
 import logging
+import math
 import re
 import time
 from typing import Any
@@ -756,6 +757,8 @@ class ToolboxTable:
 
 class ToolboxLayer:
 
+    _MAX_ADD_FEATURE_BATCH_SIZE = 1500
+
     def __init__(
         self,
         gis: "ToolboxGIS",
@@ -1049,13 +1052,18 @@ class ToolboxLayer:
             return False
 
         features_dicts = [feature.to_dict() for feature in features]
-        add_result = self._gis._session.post(
-            f"{self.url}/applyEdits",
-            data={"adds": json.dumps(features_dicts)},
-        )
-        if _check_feature_add_success(add_result):
-            return True
-        return False
+        total_batches = math.ceil(len(features_dicts)/self._MAX_ADD_FEATURE_BATCH_SIZE)
+
+        for i in range(0, len(features_dicts), self._MAX_ADD_FEATURE_BATCH_SIZE):
+            logging.info(f"Adding feature batch {(i//self._MAX_ADD_FEATURE_BATCH_SIZE) + 1} of {total_batches}")
+            add_result = self._gis._session.post(
+                f"{self.url}/applyEdits",
+                data={"adds": json.dumps(features_dicts[i : i + self._MAX_ADD_FEATURE_BATCH_SIZE])},
+            )
+            if not _check_feature_add_success(add_result):
+                return False
+
+        return True
 
     def update_feature(self, feature: ToolboxFeature) -> bool:
 
