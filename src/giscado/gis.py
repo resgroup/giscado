@@ -391,17 +391,22 @@ class ToolboxFeatureCentroid:
 
 
 class ToolboxBoundingBox:
-    def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float) -> None:
+    def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float, epsg: int) -> None:
         if not all(isinstance(v, (int, float)) for v in (xmin, ymin, xmax, ymax)):
             raise ValueError("Bounding box coordinates must be numbers.")
         if xmax < xmin or ymax < ymin:
             raise ValueError(
                 "Invalid bounding box coordinates: xmax must be >= xmin and ymax must be >= ymin."
             )
+        if not isinstance(epsg, int):
+            raise ValueError(
+                "Invalid epsg, must be an integer."
+            )
         self.xmin = float(xmin)
         self.ymin = float(ymin)
         self.xmax = float(xmax)
         self.ymax = float(ymax)
+        self.epsg = epsg
 
 
 class ToolboxFeature:
@@ -489,10 +494,10 @@ class ToolboxFeature:
             logging.error(f"Unsupported geometry type for bounding box calculation: {self.geometry_definition}")
             return None
 
-        return self._calculate_bbox(xs, ys)
+        return self._calculate_bbox(xs, ys, self.epsg)
 
     @staticmethod
-    def _calculate_bbox(xs: list[float], ys: list[float]) -> ToolboxBoundingBox | None:
+    def _calculate_bbox(xs: list[float], ys: list[float], epsg: int) -> ToolboxBoundingBox | None:
 
         if not xs or not ys:
             logging.error("No valid points to calculate bounding box.")
@@ -511,7 +516,7 @@ class ToolboxFeature:
             logging.error("Calculated bounding box has non-finite coordinates.")
             return None
 
-        return ToolboxBoundingBox(xmin=min_x, ymin=min_y, xmax=max_x, ymax=max_y)
+        return ToolboxBoundingBox(xmin=min_x, ymin=min_y, xmax=max_x, ymax=max_y, epsg=epsg)
 
     @staticmethod
     def get_bounding_box_for_features(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
@@ -525,6 +530,8 @@ class ToolboxFeature:
         if len(epsgs) > 1:
             logging.error("Features have mixed spatial references. Cannot calculate bounding box.")
             return None
+
+        epsg = list(epsgs)[0]
 
         xs: list[float] = []
         ys: list[float] = []
@@ -543,7 +550,7 @@ class ToolboxFeature:
             xs.append(feature_bbox.xmax)
             ys.append(feature_bbox.ymax)
 
-        return ToolboxFeature._calculate_bbox(xs, ys)
+        return ToolboxFeature._calculate_bbox(xs, ys, epsg)
 
     @property
     def read_only(self) -> bool:
@@ -922,27 +929,47 @@ class ToolboxLayer:
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        if self.epsg is None or required_epsg is None:
-            logging.error("EPSG code is required for both workspace layer and required_epsg.")
+        if self.epsg is None:
+            logging.error("EPSG code is required for the workspace layer.")
             return None
+
+        if required_epsg is None:
+            logging.error("Required epsg cannot be None.")
+            return None
+
+        if bounding_box.epsg is None:
+            logging.error("EPSG code is required for the bounding box.")
+            return None
+
+        datum_transformation_to_required_epsg: int | None = None
         if self.epsg != required_epsg:
-            logging.error("Layer EPSG code does not match required_epsg. " "This method requires both to be the same.")
-            return None
+            datum_transformation_to_required_epsg = self._gis.get_datum_transformation_epsg(
+                source_epsg=self.epsg,
+                target_epsg=required_epsg,
+            )
+
+        if self.epsg != bounding_box.epsg:
+            # todo: check if the coordinate system involves a datum transformation before raising the below warning
+            # ESRI API does not support specifying a datum transformation for the conversion from the bb coordinate system to the layer coordinate
+            # system and will use it's default transformation, i.e., it cannot use the one specified in the datum transformation look up table.
+            if self._gis._geodesy.use_datum_transformation_lookup_table:
+                logging.warning(f"If the conversion from layer coordinate system ({self.epsg}) to bounding box coordinate system ({bounding_box.epsg}) involves a "
+                                f"datum transformation, it will use the ESRI default transformation not the transformation from the datum transformation look up table.")
 
         extent = {
             "xmin": bounding_box.xmin,
             "ymin": bounding_box.ymin,
             "xmax": bounding_box.xmax,
             "ymax": bounding_box.ymax,
-            "spatialReference": {"wkid": required_epsg},
         }
 
         logging.info(f"Querying for features within geometry from layer {self.url} " f"bounding box: {extent}.")
 
         output_features = self._query_bbox(
             envelope=extent,
-            in_sr=self.epsg,
-            out_sr=required_epsg,
+            in_sr=bounding_box.epsg,  # envelope coord system
+            out_sr=required_epsg,   # coord system of returned geometry
+            datum_transformation_to_out_sr=datum_transformation_to_required_epsg,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
@@ -963,11 +990,10 @@ class ToolboxLayer:
         envelope: dict,
         in_sr: int,
         out_sr: int,
+        datum_transformation_to_out_sr: int | None,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = True,
-        use_tile_mode: bool = False,
-        quantization_tolerance: float | None = None,
     ) -> list[dict] | None:
 
         out_fields_str = ",".join(out_fields) if isinstance(out_fields, list) else out_fields
@@ -977,26 +1003,15 @@ class ToolboxLayer:
             "geometryType": "esriGeometryEnvelope",
             "geometry": json.dumps(envelope),
             "spatialRel": "esriSpatialRelIntersects",
-            "inSR": str(in_sr),
-            "outSR": str(out_sr),
+            "inSR": str(in_sr),   # envelope coord system
+            "outSR": str(out_sr),    # coord system of returned geometry
             "returnGeometry": str(return_geometry).lower(),
             "returnCentroid": str(return_centroid).lower(),
             "outFields": out_fields_str,
         }
 
-        if use_tile_mode:
-            params["resultType"] = "tile"
-            params["returnExceededLimitFeatures"] = "false"
-
-        if quantization_tolerance is not None:
-            params["quantizationParameters"] = json.dumps(
-                {
-                    "extent": envelope,
-                    "mode": "view",
-                    "originPosition": "upperLeft",
-                    "tolerance": quantization_tolerance,
-                }
-            )
+        if datum_transformation_to_out_sr:
+            params["datumTransformation"] = datum_transformation_to_out_sr
 
         data = self._gis._session.get(f"{self.url}/query", params=params)
 
