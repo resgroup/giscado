@@ -67,6 +67,7 @@ class ToolboxBase:
         setting_values: dict[str, SettingValueType] | None = None,
         use_datum_transformation_lookup_table: bool = False,
         datum_transformation_lookup_table_url: str | None = None,
+        crs_table_url: str | None = None,
         tags: list[str] = [],
         share_groups: list[str] = [],
     ) -> None:
@@ -107,6 +108,9 @@ class ToolboxBase:
         if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
             raise ValueError("Datum transformation lookup table URL is required when using datum transformation lookup.")
 
+        if use_datum_transformation_lookup_table and not crs_table_url:
+            raise ValueError("CRS table URL is required when using datum transformation lookup.")
+
         if self.workspace_globalid_field_name is None or self.workspace_globalid_field_name.strip() == "":
             raise ValueError("Toolbox must define a workspace_globalid_field_name.")
 
@@ -132,6 +136,7 @@ class ToolboxBase:
             arcgis_username=arcgis_username,
             arcgis_password=arcgis_password,
             datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+            crs_table_url=crs_table_url,
             use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
         )
 
