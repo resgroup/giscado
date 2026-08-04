@@ -345,7 +345,7 @@ class ToolboxBase:
 
             if object_id is None:
                 logging.error("Queue item missing object ID. Skipping.")
-                self._fail(queue_table, row)
+                self._fail(queue_table, row, "Queue item missing object ID.")
                 continue
 
             logging.info(f"Processing queue item with object_id {object_id}")
@@ -357,7 +357,7 @@ class ToolboxBase:
 
             if tool is None:
                 logging.error(f"Queue Item {object_id}: Tool not found for code: {tool_code}. Skipping.")
-                self._fail(queue_table, row)
+                self._fail(queue_table, row, f"Tool not found for code: {tool_code}.")
                 continue
 
             logging.info("Preparing inputs...")
@@ -375,7 +375,7 @@ class ToolboxBase:
 
             if not inputs_valid or workspace_id is None:
                 logging.error(f"Queue Item {object_id}: Invalid inputs for queue item: {validation_message}. Skipping.")
-                self._fail(queue_table, row)
+                self._fail(queue_table, row, f"Invalid inputs: {validation_message}.")
                 continue
 
             logging.info("Updating queue item status to PROCESSING.")
@@ -432,7 +432,7 @@ class ToolboxBase:
                 )
             except Exception as e:
                 logging.error(f"Queue Item {object_id}: Exception during tool execution for tool code: {tool_code}: {e}")
-                self._fail(queue_table, row)
+                self._fail(queue_table, row, "The tool encountered an unexpected error during execution.")
                 continue
 
             if not success:
@@ -540,10 +540,13 @@ class ToolboxBase:
             raise ValueError("Invalid input feature IDs JSON list format.")
         return data
 
-    def _fail(self, queue_table: ToolboxTable, row: ToolboxRow) -> None:
+    def _fail(self, queue_table: ToolboxTable, row: ToolboxRow, message: str | None = None) -> None:
 
         if queue_table is None:
             raise RuntimeError("Queue table is not initialized.")
+
+        if message is not None:
+            row["message"] = message
 
         row["status_code"] = TOOLBOX_QUEUE_STATUS_FAILED
         queue_table.update_row(row)

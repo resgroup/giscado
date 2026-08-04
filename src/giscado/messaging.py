@@ -19,6 +19,10 @@ class MessageHandler:
         logging.warning(f"[{self.workspace_id}] {message}")
 
     def error(self, message: str) -> None:
+
+        self.queue_row["message"] = message
+        self.queue_table.update_row(self.queue_row)
+
         logging.error(f"[{self.workspace_id}] {message}")
 
     def info(self, message: str) -> None:
