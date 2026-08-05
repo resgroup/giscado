@@ -167,10 +167,17 @@ if __name__ == "__main__":
     )
 
     datum_transformation_lookup_table_url = getenv("DATUM_TRANSFORMATION_LOOKUP_TABLE_URL")
+    crs_table_url = getenv("CRS_TABLE_URL")
 
     if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
         raise ValueError(
             "DATUM_TRANSFORMATION_LOOKUP_TABLE_URL environment variable is "
+            "required when USE_DATUM_TRANSFORMATION_LOOKUP_TABLE is true."
+        )
+
+    if use_datum_transformation_lookup_table and not crs_table_url:
+        raise ValueError(
+            "CRS_TABLE_URL environment variable is "
             "required when USE_DATUM_TRANSFORMATION_LOOKUP_TABLE is true."
         )
 
@@ -194,6 +201,7 @@ if __name__ == "__main__":
         },
         use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
         datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+        crs_table_url=crs_table_url,
         workspace_layer_url=workspace_layer_url,
         input_layer_urls={
             "hello_input": input_layer_url,

@@ -296,17 +296,18 @@ from giscado import (
 
 ### Datum Transformations
 
-If your data spans multiple coordinate reference systems that require datum transformations, you can supply a lookup table hosted as an ArcGIS Feature Layer (or Table). giscado queries this table at runtime to find the correct transformation EPSG code when reprojecting features between coordinate systems.
+If your data spans multiple coordinate reference systems that require datum transformations, you can supply a datum transformation lookup table and a CRS lookup table hosted as ArcGIS Feature Layers (or Tables). giscado queries the CRS lookup table at runtime to determine if a datum transformation is required and then queries the datum transformation table to find the correct transformation EPSG code when reprojecting features between coordinate systems.
 
 ```python
 toolbox = MyToolbox(
     ...,
     use_datum_transformation_lookup_table=True,
     datum_transformation_lookup_table_url="https://your-portal.example.com/.../FeatureServer/0",
+    crs_table_url="https://your-portal.example.com/.../FeatureServer/1",
 )
 ```
 
-The Feature Layer must contain the following fields:
+The datum transformation lookup table must contain the following fields:
 
 | Field | Type | Description |
 |---|---|---|
@@ -315,6 +316,15 @@ The Feature Layer must contain the following fields:
 | `datum_transformation_epsg` | Integer | EPSG code of the datum transformation to apply. |
 
 Each row defines a transformation for a specific source/target pair. giscado will also attempt the reverse lookup (swapping `from_epsg` and `to_epsg`) if no direct match is found. Results are cached in memory for the lifetime of the toolbox instance.
+
+The CRS lookup table must contain the following fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `epsg` | Integer | EPSG code of a coordinate reference system. |
+| `datum_epsg` | Integer | EPSG code of the datum the coordinate reference system is based on. |
+
+Each row defines a mapping from a coordinate reference system EPSG code to its corresponding base datum EPSG code. giscado will perform lookups to determine if a datum transformation is required.
 
 ## Environment Variables
 

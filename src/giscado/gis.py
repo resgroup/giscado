@@ -391,17 +391,22 @@ class ToolboxFeatureCentroid:
 
 
 class ToolboxBoundingBox:
-    def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float) -> None:
+    def __init__(self, xmin: float, ymin: float, xmax: float, ymax: float, epsg: int) -> None:
         if not all(isinstance(v, (int, float)) for v in (xmin, ymin, xmax, ymax)):
             raise ValueError("Bounding box coordinates must be numbers.")
         if xmax < xmin or ymax < ymin:
             raise ValueError(
                 "Invalid bounding box coordinates: xmax must be >= xmin and ymax must be >= ymin."
             )
+        if not isinstance(epsg, int):
+            raise ValueError(
+                "Invalid epsg, must be an integer."
+            )
         self.xmin = float(xmin)
         self.ymin = float(ymin)
         self.xmax = float(xmax)
         self.ymax = float(ymax)
+        self.epsg = epsg
 
 
 class ToolboxFeature:
@@ -489,10 +494,10 @@ class ToolboxFeature:
             logging.error(f"Unsupported geometry type for bounding box calculation: {self.geometry_definition}")
             return None
 
-        return self._calculate_bbox(xs, ys)
+        return self._calculate_bbox(xs, ys, self.epsg)
 
     @staticmethod
-    def _calculate_bbox(xs: list[float], ys: list[float]) -> ToolboxBoundingBox | None:
+    def _calculate_bbox(xs: list[float], ys: list[float], epsg: int) -> ToolboxBoundingBox | None:
 
         if not xs or not ys:
             logging.error("No valid points to calculate bounding box.")
@@ -511,7 +516,7 @@ class ToolboxFeature:
             logging.error("Calculated bounding box has non-finite coordinates.")
             return None
 
-        return ToolboxBoundingBox(xmin=min_x, ymin=min_y, xmax=max_x, ymax=max_y)
+        return ToolboxBoundingBox(xmin=min_x, ymin=min_y, xmax=max_x, ymax=max_y, epsg=epsg)
 
     @staticmethod
     def get_bounding_box_for_features(features: list["ToolboxFeature"]) -> ToolboxBoundingBox | None:
@@ -525,6 +530,8 @@ class ToolboxFeature:
         if len(epsgs) > 1:
             logging.error("Features have mixed spatial references. Cannot calculate bounding box.")
             return None
+
+        epsg = list(epsgs)[0]
 
         xs: list[float] = []
         ys: list[float] = []
@@ -543,7 +550,7 @@ class ToolboxFeature:
             xs.append(feature_bbox.xmax)
             ys.append(feature_bbox.ymax)
 
-        return ToolboxFeature._calculate_bbox(xs, ys)
+        return ToolboxFeature._calculate_bbox(xs, ys, epsg)
 
     @property
     def read_only(self) -> bool:
@@ -843,12 +850,25 @@ class ToolboxLayer:
         }
 
         if self.epsg != required_epsg:
-            datum_transformation_epsg = self._gis.get_datum_transformation_epsg(
+            datum_transformation_required = self._gis.is_datum_transformation_required(
                 source_epsg=self.epsg,
                 target_epsg=required_epsg,
             )
-            query_data["inSR"] = str(self.epsg)
-            if datum_transformation_epsg is not None:
+
+            if datum_transformation_required is None:
+                logging.error("Cannot determine if a datum transformation is required.")
+                return None
+
+            if datum_transformation_required:
+                datum_transformation_epsg = self._gis.get_datum_transformation_epsg(
+                    source_epsg=self.epsg,
+                    target_epsg=required_epsg,
+                )
+
+                if datum_transformation_epsg is None:
+                    logging.error("Cannot determine required datum transformation.")
+                    return None
+
                 query_data["datumTransformation"] = str(datum_transformation_epsg)
 
         result = self._gis._session.post(f"{self.url}/query", data=query_data)
@@ -922,27 +942,63 @@ class ToolboxLayer:
         read_only: bool = True,
     ) -> list[ToolboxFeature] | None:
 
-        if self.epsg is None or required_epsg is None:
-            logging.error("EPSG code is required for both workspace layer and required_epsg.")
+        if self.epsg is None:
+            logging.error("EPSG code is required for the workspace layer.")
             return None
+
+        if required_epsg is None:
+            logging.error("Required epsg cannot be None.")
+            return None
+
+        if bounding_box.epsg is None:
+            logging.error("EPSG code is required for the bounding box.")
+            return None
+
+        datum_transformation_to_required_epsg: int | None = None
         if self.epsg != required_epsg:
-            logging.error("Layer EPSG code does not match required_epsg. " "This method requires both to be the same.")
-            return None
+            needs_datum_transformation_to_required_epsg = self._gis.is_datum_transformation_required(self.epsg, required_epsg)
+
+            if needs_datum_transformation_to_required_epsg is None:
+                logging.error("Cannot determine if a datum transformation is required.")
+                return None
+
+            if needs_datum_transformation_to_required_epsg:
+                datum_transformation_to_required_epsg = self._gis.get_datum_transformation_epsg(
+                    source_epsg=self.epsg,
+                    target_epsg=required_epsg,
+                )
+
+                if datum_transformation_to_required_epsg is None:
+                    logging.error("Cannot determine required datum transformation.")
+                    return None
+
+        if self.epsg != bounding_box.epsg:
+            needs_bounding_box_datum_transformation = self._gis.is_datum_transformation_required(self.epsg, bounding_box.epsg)
+            if needs_bounding_box_datum_transformation is None:
+                logging.warning("Cannot determine if the conversion from layer coordinate system to bounding box coordinate system requires a datum transformation "
+                                "(ESRI will use the default transformation in any case).")
+
+            if needs_bounding_box_datum_transformation:
+                # ESRI API does not support specifying a datum transformation for the conversion from the bb coordinate system to the layer coordinate
+                # system and will use it's default transformation, i.e., it cannot use the one specified in the datum transformation look up table.
+                if self._gis._geodesy.use_datum_transformation_lookup_table:
+                    logging.warning(f"The conversion from layer coordinate system ({self.epsg}) to bounding box coordinate system ({bounding_box.epsg}) involves a "
+                                    f"datum transformation, it will use the ESRI default transformation not the transformation from the datum transformation look up table.")
 
         extent = {
             "xmin": bounding_box.xmin,
             "ymin": bounding_box.ymin,
             "xmax": bounding_box.xmax,
             "ymax": bounding_box.ymax,
-            "spatialReference": {"wkid": required_epsg},
         }
 
         logging.info(f"Querying for features within geometry from layer {self.url} " f"bounding box: {extent}.")
 
         output_features = self._query_bbox(
             envelope=extent,
-            in_sr=self.epsg,
-            out_sr=required_epsg,
+            in_sr=bounding_box.epsg,  # envelope coord system
+            out_sr=required_epsg,   # coord system of returned geometry
+            datum_transformation_to_out_sr=datum_transformation_to_required_epsg,
             out_fields=out_fields,
             return_geometry=return_geometry,
             return_centroid=return_centroid,
@@ -963,11 +1019,10 @@ class ToolboxLayer:
         envelope: dict,
         in_sr: int,
         out_sr: int,
+        datum_transformation_to_out_sr: int | None,
         out_fields: list[str] = ["*"],
         return_geometry: bool = True,
         return_centroid: bool = True,
-        use_tile_mode: bool = False,
-        quantization_tolerance: float | None = None,
     ) -> list[dict] | None:
 
         out_fields_str = ",".join(out_fields) if isinstance(out_fields, list) else out_fields
@@ -977,26 +1032,15 @@ class ToolboxLayer:
             "geometryType": "esriGeometryEnvelope",
             "geometry": json.dumps(envelope),
             "spatialRel": "esriSpatialRelIntersects",
-            "inSR": str(in_sr),
-            "outSR": str(out_sr),
+            "inSR": str(in_sr),   # envelope coord system
+            "outSR": str(out_sr),    # coord system of returned geometry
             "returnGeometry": str(return_geometry).lower(),
             "returnCentroid": str(return_centroid).lower(),
             "outFields": out_fields_str,
         }
 
-        if use_tile_mode:
-            params["resultType"] = "tile"
-            params["returnExceededLimitFeatures"] = "false"
-
-        if quantization_tolerance is not None:
-            params["quantizationParameters"] = json.dumps(
-                {
-                    "extent": envelope,
-                    "mode": "view",
-                    "originPosition": "upperLeft",
-                    "tolerance": quantization_tolerance,
-                }
-            )
+        if datum_transformation_to_out_sr:
+            params["datumTransformation"] = datum_transformation_to_out_sr
 
         data = self._gis._session.get(f"{self.url}/query", params=params)
 
@@ -1094,15 +1138,21 @@ class Geodesy:
         self,
         session: _EsriSession,
         datum_transformation_lookup_table_url: str | None = None,
+        crs_table_url: str | None = None,
         use_datum_transformation_lookup_table: bool = True,
     ) -> None:
 
-        if use_datum_transformation_lookup_table and not datum_transformation_lookup_table_url:
-            raise ValueError("Datum transformation feature table URL is required " "when using datum transformation lookup.")
+        if use_datum_transformation_lookup_table:
+            if not datum_transformation_lookup_table_url:
+                raise ValueError("Datum transformation feature table URL is required " "when using datum transformation lookup.")
+
+            if not crs_table_url:
+                raise ValueError("CRS table URL is required " "when using datum transformation lookup.")
 
         self._session = session
         self.use_datum_transformation_lookup_table = use_datum_transformation_lookup_table
         self.datum_transformation_lookup_table_url = datum_transformation_lookup_table_url
+        self.crs_table_url = crs_table_url
         self.datum_transformation_epsg_cache: dict[tuple[int, int], int] = {}
 
     def get_epsg_from_spatial_ref(self, spatial_ref: dict | None) -> tuple[bool, int | None]:
@@ -1121,6 +1171,24 @@ class Geodesy:
             return False, None
         spatial_ref = info.get("spatialReference")
         return self.get_epsg_from_spatial_ref(spatial_ref)
+
+    def is_datum_transformation_required(self, source_epsg: int, target_epsg: int) -> bool | None:
+        if not self.use_datum_transformation_lookup_table:
+            logging.warning("Datum transformation lookup table is disabled. Proceeding with default transformation.")
+            return False
+
+        source_epsg_datum = self._query_crs_datum(source_epsg)
+        target_epsg_datum = self._query_crs_datum(target_epsg)
+
+        if not source_epsg_datum:
+            logging.error("Cannot determine source datum")
+            return None
+
+        if not target_epsg_datum:
+            logging.error("Cannot determine target datum")
+            return None
+
+        return source_epsg_datum != target_epsg_datum
 
     def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
 
@@ -1185,6 +1253,39 @@ class Geodesy:
 
         return epsg_val
 
+    def _query_crs_datum(self, epsg: int) -> int | None:
+
+        where = f"epsg = {epsg}"
+        try:
+            result = self._session.post(
+                f"{self.crs_table_url}/query",
+                data={
+                    "where": where,
+                    "outFields": "datum_epsg",
+                    "returnGeometry": "false",
+                },
+            )
+        except Exception as e:
+            logging.error(f"Failed to query CRS feature table: {e}")
+            return None
+
+        crs_features = result.get("features", [])
+
+        if not crs_features:
+            logging.warning(f"No CRS found for the given EPSG {epsg} ")
+            return None
+
+        if len(crs_features) > 1:
+            return None
+
+        epsg_val = crs_features[0].get("attributes", {}).get("datum_epsg", None)
+
+        if epsg_val is None:
+            logging.error("CRS feature does not have a valid datum_epsg attribute.")
+            return None
+
+        return epsg_val
+
 
 # ---------------------------------------------------------------------------
 # ToolboxGIS — main entry point
@@ -1199,6 +1300,7 @@ class ToolboxGIS:
         arcgis_username: str,
         arcgis_password: str,
         datum_transformation_lookup_table_url: str | None = None,
+        crs_table_url: str | None = None,
         use_datum_transformation_lookup_table: bool = True,
     ) -> None:
 
@@ -1216,6 +1318,7 @@ class ToolboxGIS:
         self._geodesy = Geodesy(
             session=self._session,
             datum_transformation_lookup_table_url=datum_transformation_lookup_table_url,
+            crs_table_url=crs_table_url,
             use_datum_transformation_lookup_table=use_datum_transformation_lookup_table,
         )
 
@@ -1253,6 +1356,9 @@ class ToolboxGIS:
 
     def get_datum_transformation_epsg(self, source_epsg: int, target_epsg: int) -> int | None:
         return self._geodesy.get_datum_transformation_epsg(source_epsg, target_epsg)
+
+    def is_datum_transformation_required(self, source_epsg: int, target_epsg: int) -> bool | None:
+        return self._geodesy.is_datum_transformation_required(source_epsg, target_epsg)
 
     # ------------------------------------------------------------------
     # Layer / table access by URL
