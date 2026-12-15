@@ -694,6 +694,22 @@ class ToolboxTable:
         self.url = url
         self._gis = gis
 
+    def get_field_length(self, field_name: str) -> int | None:
+        """Return the declared length of a field, or None if unavailable."""
+
+        try:
+            info = self._gis._session.get(self.url)
+        except Exception as e:
+            logging.warning(f"Failed to read table definition from {self.url}: {e}")
+            return None
+
+        for field in info.get("fields") or []:
+            if str(field.get("name", "")).lower() == field_name.lower():
+                length = field.get("length")
+                return int(length) if length is not None else None
+
+        return None
+
     def add_row(self, **kwargs: Any) -> bool:
 
         if not kwargs:

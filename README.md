@@ -8,7 +8,7 @@ giscado provides a structured framework for automating GIS data processing pipel
 
 The intended architecture has three separate concerns:
 
-1. **Provisioning** — run `set_up()` once (e.g. as a one-off deployment step) to create the Feature Service, output layers, queue table, and manifest table in ArcGIS.
+1. **Provisioning** — run `set_up()` once (e.g. as a one-off deployment step) to create the Feature Service, output layers, any hosted input layers, queue table, and manifest table in ArcGIS.
 2. **Enqueueing** — a GIS web application (or similar front end) adds rows directly to the queue table in the Feature Service whenever a user triggers a processing job. giscado's `add_queue_item()` method exists for local testing, but in production the web app writes to the queue table directly without needing the library.
 3. **Processing** — a worker process (e.g. an Azure Function or a Kubernetes job) instantiates the toolbox and calls `process_queue()` on a schedule, picking up queued items and writing results to the output layers. `purge_queue()` can be called by the same worker to recover items that stalled in the `PROCESSING` state.
 
@@ -20,7 +20,8 @@ The intended architecture has three separate concerns:
 ║   toolbox.set_up()  ──>  ArcGIS Feature Service                   ║
 ║                           ├── ToolboxManifest  (table)            ║
 ║                           ├── ToolboxQueue     (table)            ║
-║                           └── <output layers>  (feature layers)   ║
+║                           ├── <output layers>  (feature layers)   ║
+║                           └── <hosted inputs>  (feature layers)   ║
 ╚═══════════════════════════════════════════════════════════════════╝
 
 ╔═══════════════════════════════════════════════════════════════════╗
@@ -184,7 +185,7 @@ toolbox.process_queue()
 
 A `ToolboxBase` subclass is the entry point for your processing pipeline. You define your tools, input layers, output layers, and settings as class attributes.
 
-When instantiated, the toolbox connects to ArcGIS and checks whether the associated Feature Service already exists. `set_up()` is a one-time deployment step that creates the Feature Service, output layers, queue table, and manifest table if they are absent, or updates metadata if they already exist (safe to re-run). It does not need to be called by the worker process on every run.
+When instantiated, the toolbox connects to ArcGIS and checks whether the associated Feature Service already exists. `set_up()` is a one-time deployment step that creates the Feature Service, output layers, hosted input layers, queue table, and manifest table if they are absent, or updates metadata if they already exist (safe to re-run). It does not need to be called by the worker process on every run.
 
 ### Tool
 
@@ -256,6 +257,26 @@ InputLayerDefinition(
 )
 ```
 
+**Hosted input layers** are input layers that giscado provisions inside the toolbox Feature Service, alongside the output layers. Use them when the front end supplies its own geometries (for example, features a user draws on a map) rather than selecting features from an existing layer. Set `hosted=True` and do not supply a URL for them in `input_layer_urls`:
+
+```python
+InputLayerDefinition(
+    key="my_drawn_sites",        # also the layer name; must be a valid layer name
+    geometry=GeometryDefinition(geometry_type="polygon"),  # one geometry type per layer
+    hosted=True,
+    description="Sites drawn by users",
+    fields=[                     # optional extra attributes
+        FieldDefinition(name="label", field_type="string"),
+    ],
+)
+```
+
+A hosted input layer always has a `globalid` GlobalID field and a `workspace_id` field. The front end writes features to the layer with `workspace_id` set, then adds a queue item whose `input_feature_ids` lists the GlobalIDs of the features to process. Features persist between runs, so a user can run a tool on one subset and later on another. When a tool reads from a hosted input layer, lookups are also filtered by the queue item's `workspace_id`, so a queue item cannot reach another workspace's features.
+
+Tools reference hosted and external input layers in the same way, through `input_layer_key`.
+
+If any of a queue item's input feature IDs are not found (for example, because the feature was deleted after the item was queued), `get_input_features()` logs the missing IDs and returns `None`, and the queue item is marked `FAILED`.
+
 ### Settings
 
 Settings are typed configuration values passed at instantiation and made available inside tool actions via `context.get_setting()`. Declare them with `SettingDefinition`:
@@ -271,6 +292,8 @@ SettingDefinition(
 giscado validates that all declared settings are present and correctly typed at startup.
 
 ### Queue Lifecycle
+
+The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); `set_up()` does not change existing fields, and giscado logs a warning when it finds the shorter field. Increase the field length in ArcGIS to lift the limit.
 
 Each queue item passes through the following states:
 

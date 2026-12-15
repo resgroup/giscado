@@ -210,20 +210,103 @@ class FieldDefinition:
         return mapping[field_type]
 
 
+HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME = "globalid"
+HOSTED_INPUT_LAYER_WORKSPACE_FIELD_NAME = "workspace_id"
+
+
 class InputLayerDefinition:
+    """
+    Declares a layer that tools read input features from.
+
+    External (default): an existing Feature Layer whose URL is supplied at
+    toolbox instantiation via ``input_layer_urls``.
+
+    Hosted (``hosted=True``): a layer that giscado provisions inside the
+    toolbox Feature Service during ``set_up()``. Front ends write features
+    to it (tagged with ``workspace_id``) and reference them by GlobalID in
+    queue items. The layer name is the ``key``.
+    """
+
     def __init__(
         self,
         key: str,
         geometry: GeometryDefinition,
         globalid_field_name: str = "globalid",
+        hosted: bool = False,
+        description: str | None = None,
+        fields: list[FieldDefinition] | None = None,
     ) -> None:
 
         if not key:
             raise ValueError("Input layer key cannot be empty.")
 
+        fields = fields or []
+
+        if hosted:
+
+            _validate_name(key)
+
+            if globalid_field_name != HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME:
+                raise ValueError(
+                    f"Hosted input layer '{key}' must use '{HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME}' "
+                    "as its globalid_field_name."
+                )
+
+            for field in fields:
+                _validate_field_name(field.name)
+                if field.name == HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME:
+                    raise ValueError(
+                        f"Field name '{field.name}' conflicts with the hosted input layer GlobalID field."
+                    )
+
+            field_names = [field.name for field in fields]
+            if len(field_names) != len(set(field_names)):
+                raise ValueError("Field names must be unique within a layer.")
+
+        elif fields:
+            raise ValueError("fields can only be defined for hosted input layers.")
+
         self.key = key
         self.geometry = geometry
         self.globalid_field_name = globalid_field_name
+        self.hosted = hosted
+        self.description = description or f"{key} input layer"
+        self.fields = fields
+
+    @property
+    def workspace_id_field_name(self) -> str | None:
+        """Field used to scope features to a workspace, or None if not scoped."""
+        return HOSTED_INPUT_LAYER_WORKSPACE_FIELD_NAME if self.hosted else None
+
+    def to_dict(self) -> dict[str, Any]:
+
+        if not self.hosted:
+            raise ValueError("Only hosted input layers have a layer definition.")
+
+        fields = (
+            _STANDARD_FIELDS
+            + [
+                {
+                    "name": HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME,
+                    "type": "esriFieldTypeGlobalID",
+                    "alias": HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME,
+                    "nullable": False,
+                    "editable": False,
+                }
+            ]
+            + [field.to_dict() for field in self.fields]
+        )
+
+        return {
+            "name": self.key,
+            "description": self.description,
+            "type": "Feature Layer",
+            "geometryType": self.geometry.to_esri_type(),
+            "fields": fields,
+            "objectIdField": "objectid",
+            "globalIdField": HOSTED_INPUT_LAYER_GLOBALID_FIELD_NAME,
+            "hasGlobalID": True,
+        }
 
 
 class OutputLayerDefinition:
