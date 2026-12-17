@@ -36,6 +36,14 @@ from .status_codes import (
 # ~780 braced GUIDs as a JSON list (about 42 characters per feature).
 QUEUE_INPUT_FEATURE_IDS_LENGTH = 32768
 
+_GUID_HEX = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+_GUID_RE = re.compile(rf"^(\{{{_GUID_HEX}\}}|{_GUID_HEX})$")
+
+
+def is_guid(value: object) -> bool:
+    """True if value is a GUID string, with or without surrounding braces."""
+    return isinstance(value, str) and bool(_GUID_RE.fullmatch(value))
+
 
 class ToolboxBase:
 
@@ -539,9 +547,24 @@ class ToolboxBase:
         if workspace_id is None:
             return False, "Workspace ID is required.", None, None
 
-        input_feature_ids = self._feature_guids_from_json(
-            queue_row["input_feature_ids"],
-        )
+        # Queue values are written by front ends and are later interpolated
+        # into query where clauses, so they must be well-formed GUIDs.
+        if not is_guid(workspace_id):
+            return False, f"Workspace ID is not a valid GUID: {workspace_id!r}.", None, None
+
+        try:
+            input_feature_ids = self._feature_guids_from_json(
+                queue_row["input_feature_ids"],
+            )
+        except ValueError as e:
+            return False, str(e), None, None
+
+        if input_feature_ids is not None:
+            invalid_ids = [fid for fid in input_feature_ids if not is_guid(fid)]
+            if invalid_ids:
+                shown = ", ".join(repr(fid) for fid in invalid_ids[:5])
+                more = f" (and {len(invalid_ids) - 5} more)" if len(invalid_ids) > 5 else ""
+                return False, f"Input feature IDs are not valid GUIDs: {shown}{more}.", None, None
 
         feature_input_valid, feature_input_message = self._feature_input_valid(
             tool.feature_input_type,
@@ -587,7 +610,11 @@ class ToolboxBase:
         if guid_json is None:
             return None
 
-        data = json.loads(guid_json)
+        try:
+            data = json.loads(guid_json)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Input feature IDs are not valid JSON: {e.msg}.") from e
+
         if not isinstance(data, list):
             raise ValueError("Invalid input feature IDs JSON list format.")
         return data
@@ -727,6 +754,34 @@ class _ToolBoxSetup:
         )
 
     @staticmethod
+    def _warn_if_layer_fields_missing(
+        layer: ToolboxLayer,
+        layer_name: str,
+        layer_definition: dict,
+    ) -> None:
+        """
+        set_up() does not alter existing layers, so fields added to a layer
+        definition after the layer was created are not added. Log any such drift.
+        """
+
+        existing_field_names = layer.get_field_names()
+
+        if existing_field_names is None:
+            return
+
+        existing = {name.lower() for name in existing_field_names}
+
+        missing = [
+            field["name"] for field in layer_definition.get("fields", []) if field["name"].lower() not in existing
+        ]
+
+        if missing:
+            logging.warning(
+                f"Layer '{layer_name}' already exists but is missing fields from its definition: "
+                f"{', '.join(missing)}. set_up() does not alter existing layers; add the fields in ArcGIS."
+            )
+
+    @staticmethod
     def _warn_if_queue_input_feature_ids_too_short(queue_table: ToolboxTable) -> None:
         """
         Queue tables created before the input_feature_ids field was lengthened
@@ -818,6 +873,11 @@ class _ToolBoxSetup:
                 )
             else:
                 logging.info(f"{output_layer_definition.name} layer already exists; skipping addition.")
+                self._warn_if_layer_fields_missing(
+                    layer=feature_layer,
+                    layer_name=output_layer_definition.name,
+                    layer_definition=output_layer_definition.to_dict(),
+                )
 
             # if not layer.epsg_valid or layer.epsg is None:
             #     raise RuntimeError("Output layer does not have a valid EPSG code.")
@@ -847,6 +907,11 @@ class _ToolBoxSetup:
                     raise RuntimeError(f"Failed to create hosted input layer: {input_layer_definition.key}")
             else:
                 logging.info(f"{input_layer_definition.key} layer already exists; skipping addition.")
+                self._warn_if_layer_fields_missing(
+                    layer=feature_layer,
+                    layer_name=input_layer_definition.key,
+                    layer_definition=input_layer_definition.to_dict(),
+                )
 
             hosted_input_layer_urls[input_layer_definition.key] = feature_layer.url
 

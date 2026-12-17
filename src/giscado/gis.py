@@ -816,6 +816,17 @@ class ToolboxLayer:
     def read_only(self) -> bool:
         return self._read_only
 
+    def get_field_names(self) -> list[str] | None:
+        """Return the names of the layer's fields, or None if unavailable."""
+
+        try:
+            info = self._gis._session.get(self.url)
+        except Exception as e:
+            logging.warning(f"Failed to read layer definition from {self.url}: {e}")
+            return None
+
+        return [str(field.get("name", "")) for field in info.get("fields") or []]
+
     def delete_features(self, where: str) -> bool:
 
         if self.read_only:

@@ -1,4 +1,4 @@
-from typing import Callable, get_args
+from typing import Any, Callable, get_args
 import inspect
 
 from .gis import ToolboxGIS, ToolboxLayer, ToolboxFeature
@@ -69,7 +69,7 @@ class ToolContext:
         return where
 
     @staticmethod
-    def _get_attribute_case_insensitive(attributes: dict, name: str):
+    def _get_attribute_case_insensitive(attributes: dict[str, Any], name: str) -> Any:
 
         if name in attributes:
             return attributes[name]
@@ -81,7 +81,7 @@ class ToolContext:
         return None
 
     @classmethod
-    def _find_missing_feature_ids(cls, requested_ids: list[str], returned_ids: list[str]) -> list[str]:
+    def _find_missing_feature_ids(cls, requested_ids: list[str], returned_ids: list[str | None]) -> list[str]:
 
         returned = {cls._normalise_guid(fid) for fid in returned_ids if fid is not None}
         return [fid for fid in requested_ids if cls._normalise_guid(fid) not in returned]
