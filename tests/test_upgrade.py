@@ -102,6 +102,19 @@ class TestPlanFields:
         actions, notes = plan_fields("layer", 1, [], existing)
         assert actions == [] and notes == []
 
+    def test_enterprise_editor_tracking_fields_are_ignored(self):
+        existing = [
+            {"name": n, "type": "esriFieldTypeString"}
+            for n in ("created_user", "created_date", "last_edited_user", "last_edited_date")
+        ]
+        actions, notes = plan_fields("layer", 1, [], existing)
+        assert actions == [] and notes == []
+
+    def test_fields_named_in_edit_fields_info_are_ignored(self):
+        existing = [{"name": "made_by", "type": "esriFieldTypeString"}]
+        actions, notes = plan_fields("layer", 1, [], existing, ignored_field_names=["made_by"])
+        assert actions == [] and notes == []
+
     def test_required_in_service_but_optional_in_definition_is_noted(self):
         actions, notes = plan_fields("layer", 1, [_string("label", nullable=True)], [_string("label", nullable=False)])
         assert actions == []
@@ -147,6 +160,20 @@ class TestPlanSchema:
         actions, notes = plan_schema(expected, existing)
         assert actions == []
         assert "geometry type" in notes[0]
+
+    def test_edit_fields_info_is_passed_through(self):
+        existing = {
+            "layers": [
+                {
+                    "id": 0,
+                    **_layer("results", fields=[{"name": "who", "type": "esriFieldTypeString"}]),
+                    "editFieldsInfo": {"creatorField": "who"},
+                }
+            ],
+            "tables": [],
+        }
+        actions, notes = plan_schema([ExpectedSchemaItem("layer", _layer("results"))], existing)
+        assert actions == [] and notes == []
 
     def test_layer_existing_as_table_is_noted_not_added(self):
         expected = [ExpectedSchemaItem("layer", _layer("results"))]
@@ -292,12 +319,14 @@ class _FakeFeatureService:
 
     url = "https://example.com/FeatureServer"
 
-    def __init__(self, description="", tags=None, reject_field_updates=False):
+    def __init__(self, description="", tags=None, reject_field_updates=False, ignore_field_updates=False):
         self.description = description
         self.tags = tags or []
         self.entries: dict[str, dict] = {}
         self.rows: dict[str, list] = {}
         self.reject_field_updates = reject_field_updates
+        # Report success but change nothing, as ArcGIS Enterprise 11.5 does for field lengths.
+        self.ignore_field_updates = ignore_field_updates
         self.calls: list[str] = []
 
     def _add(self, kind, definition):
@@ -319,6 +348,9 @@ class _FakeFeatureService:
     def _by_id(self, layer_id):
         return next(e for e in self.entries.values() if e["id"] == layer_id)
 
+    def get_layer_fields(self, layer_id):
+        return deepcopy(self._by_id(layer_id)["fields"])
+
     def add_table(self, definition):
         self.calls.append(f"add_table:{definition['name']}")
         self._add("table", definition)
@@ -338,6 +370,8 @@ class _FakeFeatureService:
         self.calls.append(f"update_fields:{layer_id}:{[f['name'] for f in fields]}")
         if self.reject_field_updates:
             return False
+        if self.ignore_field_updates:
+            return True
         entry = self._by_id(layer_id)
         for f in fields:
             for i, existing in enumerate(entry["fields"]):
@@ -497,6 +531,21 @@ class TestToolboxUpgrade:
         assert [a.kind for a in report.remaining] == ["lengthen_field"]
         # Other changes still went ahead.
         assert "sites" in service.entries
+
+    def test_change_reported_but_not_made_is_failed_not_applied(self):
+        service = _old_deployment()
+        service.ignore_field_updates = True
+
+        report = _toolbox(service).upgrade(dry_run=False)
+
+        assert not report.succeeded
+        lengthen = [a for a in report.actions if a.kind == "lengthen_field"][0]
+        assert not lengthen.applied
+        assert "did not take effect" in lengthen.error
+        summary = report.summary()
+        assert "[FAILED (the portal reported success" in summary
+        # Listed once as failed, not again as outstanding.
+        assert "Still outstanding" not in summary
 
     def test_missing_feature_service_raises(self):
         toolbox = _toolbox(None)

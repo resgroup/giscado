@@ -586,8 +586,36 @@ class ToolboxBase:
             action.error = str(e)
             return
 
+        if action.applied and action.kind in ("add_field", "lengthen_field"):
+            # Some portals report success for field changes they do not make
+            # (ArcGIS Enterprise 11.5 ignores length changes), so check.
+            action.applied = ToolboxBase._field_change_took_effect(feature_service, action)
+            if not action.applied:
+                action.error = "the portal reported success but the change did not take effect; make it manually"
+
         if not action.applied and action.error is None:
             action.error = "ArcGIS rejected the change" if action.kind in SCHEMA_ACTION_KINDS else "update failed"
+
+    @staticmethod
+    def _field_change_took_effect(feature_service: ToolboxFeatureService, action: UpgradeAction) -> bool:
+
+        wanted = action.payload["field"]
+
+        try:
+            fields = feature_service.get_layer_fields(action.payload["layer_id"])
+        except Exception as e:
+            logging.warning(f"Could not re-read fields to confirm '{action.description}': {e}")
+            return False
+
+        current = next((f for f in fields if str(f.get("name", "")).lower() == wanted["name"].lower()), None)
+
+        if current is None:
+            return False
+
+        if action.kind == "lengthen_field":
+            return (current.get("length") or 0) >= wanted["length"]
+
+        return True
 
     def purge_queue(self, queued_before: datetime | None = None) -> None:
 

@@ -303,9 +303,9 @@ if not report.succeeded:
     print(report.summary())           # failed or still-outstanding changes
 ```
 
-After applying, `upgrade()` re-reads the schema to confirm each change took effect; anything still outstanding is listed in `report.remaining`. It is safe to run again. Run it as a deployment step, not from the worker.
+`upgrade()` re-reads each field after adding or lengthening it, because some portals report success for changes they do not make, and re-reads the whole schema at the end; anything still outstanding is listed in `report.remaining`. It is safe to run again. Run it as a deployment step, not from the worker.
 
-Lengthening a field relies on the portal accepting `updateDefinition` for an existing hosted field. Try `upgrade()` on a test toolbox before running it against production.
+**Lengthening fields is not supported on every portal.** ArcGIS Enterprise 11.5 with a relational data store accepts the request and reports success but leaves the length unchanged; `upgrade()` detects this and reports the change as failed, to be made manually. Run `upgrade()` against a test toolbox on your portal before relying on it in production.
 
 ### Settings
 
@@ -323,7 +323,7 @@ giscado validates that all declared settings are present and correctly typed at 
 
 ### Queue Lifecycle
 
-The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); giscado logs a warning when it finds the shorter field, and `upgrade()` lengthens it.
+The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); giscado logs a warning when it finds the shorter field. `upgrade()` lengthens it where the portal supports that (see [Upgrading a Deployed Toolbox](#upgrading-a-deployed-toolbox)).
 
 Each queue item passes through the following states:
 

@@ -298,10 +298,15 @@ class ToolboxFeatureService:
                         "name": definition.get("name", entry.get("name")),
                         "geometryType": definition.get("geometryType"),
                         "fields": definition.get("fields") or [],
+                        "editFieldsInfo": definition.get("editFieldsInfo") or {},
                     }
                 )
 
         return schema
+
+    def get_layer_fields(self, layer_id: int) -> list[dict]:
+        """Return the field definitions of one layer or table in the service."""
+        return self._gis._session.get(f"{self.url}/{layer_id}").get("fields") or []
 
     def add_fields(self, layer_id: int, fields: list[dict]) -> bool:
         """Add fields to an existing layer or table."""

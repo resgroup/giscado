@@ -24,7 +24,9 @@ UpgradeActionKind = Literal[
 
 SCHEMA_ACTION_KINDS = ("add_table", "add_layer", "add_field", "lengthen_field")
 
-# Fields ArcGIS maintains itself; never reported as unexpected.
+# Fields ArcGIS maintains itself; never reported as unexpected. Editor-tracking
+# names differ by platform (ArcGIS Online vs Enterprise), so the names a layer
+# declares in its editFieldsInfo are ignored as well.
 _SYSTEM_FIELD_NAMES = {
     "shape",
     "shape__area",
@@ -35,6 +37,10 @@ _SYSTEM_FIELD_NAMES = {
     "creator",
     "editdate",
     "editor",
+    "created_user",
+    "created_date",
+    "last_edited_user",
+    "last_edited_date",
 }
 
 # Field types that cannot be added to an existing layer safely.
@@ -92,9 +98,12 @@ class UpgradeReport:
         else:
             lines.append("No changes needed.")
 
-        if self.remaining:
+        failed = {(action.target, action.description) for action in self.failed}
+        outstanding = [a for a in self.remaining if (a.target, a.description) not in failed]
+
+        if outstanding:
             lines.append("Still outstanding after upgrade:")
-            lines.extend(f"  {action.target}: {action.description}" for action in self.remaining)
+            lines.extend(f"  {action.target}: {action.description}" for action in outstanding)
 
         if self.notes:
             lines.append("Not changed (review manually):")
@@ -170,6 +179,7 @@ def plan_schema(
             layer_id=current["id"],
             expected_fields=item.definition.get("fields", []),
             existing_fields=current.get("fields", []),
+            ignored_field_names=[name for name in (current.get("editFieldsInfo") or {}).values() if name],
         )
         actions.extend(field_actions)
         notes.extend(field_notes)
@@ -182,10 +192,12 @@ def plan_fields(
     layer_id: int,
     expected_fields: list[dict],
     existing_fields: list[dict],
+    ignored_field_names: list[str] | None = None,
 ) -> tuple[list[UpgradeAction], list[str]]:
 
     actions: list[UpgradeAction] = []
     notes: list[str] = []
+    ignored = _SYSTEM_FIELD_NAMES | {name.lower() for name in ignored_field_names or []}
 
     existing_by_name = {str(f.get("name", "")).lower(): f for f in existing_fields}
     expected_names = {str(f["name"]).lower() for f in expected_fields}
@@ -254,7 +266,7 @@ def plan_fields(
 
     for name_lower, current in existing_by_name.items():
 
-        if name_lower in expected_names or name_lower in _SYSTEM_FIELD_NAMES:
+        if name_lower in expected_names or name_lower in ignored:
             continue
 
         if current.get("type") in ("esriFieldTypeOID", "esriFieldTypeGeometry"):
