@@ -279,18 +279,17 @@ If any of a queue item's input feature IDs are not found (for example, because t
 
 ### Upgrading a Deployed Toolbox
 
-When you change a toolbox's definition after it has been deployed (a new output layer, a new field, a new tool, or a new version of giscado with a larger queue field), run `upgrade()` to bring the Feature Service up to date. It only makes non-destructive changes:
+When you change a toolbox's definition after it has been deployed (a new output layer, a new field, a new tool, or a new version of giscado), run `upgrade()` to bring the Feature Service up to date. It only makes non-destructive changes:
 
 | Change | Applied |
 |---|---|
 | Missing queue, manifest, output or hosted input layer/table | Added |
 | Missing field | Added; required fields are added as nullable, because existing rows have no value |
-| String field shorter than its definition | Lengthened (never shortened) |
 | Tool missing from the manifest | Added |
 | Manifest row that differs from its tool (e.g. a new input layer URL) | Updated; old and new values are logged |
 | Service description or tags | Updated (empty values in the definition are left alone) |
 
-Anything else is reported and left alone for you to review: a changed field type or geometry type, a missing OID or GlobalID field, a field required in the service but optional in its definition, and fields, layers or tools that exist in the service but are no longer defined.
+Anything else is reported and left alone for you to review: a changed field type or geometry type, a string field shorter than its definition, a missing OID or GlobalID field, a field required in the service but optional in its definition, and fields, layers or tools that exist in the service but are no longer defined.
 
 `upgrade()` is a dry run by default. It returns an `UpgradeReport` and logs a summary:
 
@@ -303,9 +302,9 @@ if not report.succeeded:
     print(report.summary())           # failed or still-outstanding changes
 ```
 
-`upgrade()` re-reads each field after adding or lengthening it, because some portals report success for changes they do not make, and re-reads the whole schema at the end; anything still outstanding is listed in `report.remaining`. It is safe to run again. Run it as a deployment step, not from the worker.
+`upgrade()` re-reads each field after adding it, because some portals report success for changes they do not make, and re-reads the whole schema at the end; anything still outstanding is listed in `report.remaining`. It is safe to run again. Run it as a deployment step, not from the worker.
 
-**Lengthening fields is not supported on every portal.** ArcGIS Enterprise 11.5 with a relational data store accepts the request and reports success but leaves the length unchanged; `upgrade()` detects this and reports the change as failed, to be made manually. Run `upgrade()` against a test toolbox on your portal before relying on it in production.
+**`upgrade()` never changes a field's length.** On ArcGIS Enterprise 11.5 with a relational data store, a request to lengthen a field reports success but leaves the length unchanged, so lengthening cannot be done reliably. A field shorter than its definition is reported instead; changing it means recreating the field. Run `upgrade()` against a test toolbox on your portal before relying on it in production.
 
 ### Settings
 
@@ -323,7 +322,7 @@ giscado validates that all declared settings are present and correctly typed at 
 
 ### Queue Lifecycle
 
-The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); giscado logs a warning when it finds the shorter field. `upgrade()` lengthens it where the portal supports that (see [Upgrading a Deployed Toolbox](#upgrading-a-deployed-toolbox)).
+The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); giscado logs a warning when it finds the shorter field, and `upgrade()` reports it. Neither can lengthen it; the only way to raise the limit on an existing toolbox is to recreate the queue table, which loses its history.
 
 Each queue item passes through the following states:
 

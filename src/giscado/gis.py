@@ -320,18 +320,6 @@ class ToolboxFeatureService:
         )
         return _check_schema_change_success(res)
 
-    def update_fields(self, layer_id: int, fields: list[dict]) -> bool:
-        """Update the definitions of existing fields on a layer or table."""
-
-        res = self._gis._session.post(
-            f"{self._admin_url}/{layer_id}/updateDefinition",
-            data={
-                "updateDefinition": json.dumps({"fields": fields}),
-                "async": "false",
-            },
-        )
-        return _check_schema_change_success(res)
-
     def update_definition(self, definition: dict) -> bool:
         res = self._gis._session.post(
             f"{self._admin_url}/updateDefinition",

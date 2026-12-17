@@ -429,13 +429,14 @@ class ToolboxBase:
 
         - add missing tables and layers (queue, manifest, output, hosted input)
         - add missing fields (required fields are added as nullable)
-        - lengthen string fields (never shorten them)
         - add missing tools to the manifest and update changed manifest rows
         - update the service description and tags
 
-        Anything else (type or geometry changes, shorter fields, fields or
-        tools no longer defined, ...) is listed in the report's notes and left
-        alone. With dry_run=True (the default) nothing is changed.
+        Anything else (type or geometry changes, fields shorter than defined,
+        fields or tools no longer defined, ...) is listed in the report's notes
+        and left alone. Fields are never lengthened: ArcGIS Enterprise 11.5
+        reports success for length changes but does not make them. With
+        dry_run=True (the default) nothing is changed.
         """
 
         feature_service = self._gis.find_feature_service(self.feature_service_name)
@@ -557,9 +558,6 @@ class ToolboxBase:
             elif action.kind == "add_field":
                 action.applied = feature_service.add_fields(payload["layer_id"], [payload["field"]])
 
-            elif action.kind == "lengthen_field":
-                action.applied = feature_service.update_fields(payload["layer_id"], [payload["field"]])
-
             elif action.kind in ("add_tool", "update_tool"):
                 if manifest_table is None:
                     action.error = "manifest table not found"
@@ -586,9 +584,9 @@ class ToolboxBase:
             action.error = str(e)
             return
 
-        if action.applied and action.kind in ("add_field", "lengthen_field"):
+        if action.applied and action.kind == "add_field":
             # Some portals report success for field changes they do not make
-            # (ArcGIS Enterprise 11.5 ignores length changes), so check.
+            # (ArcGIS Enterprise 11.5 does for length changes), so check.
             action.applied = ToolboxBase._field_change_took_effect(feature_service, action)
             if not action.applied:
                 action.error = "the portal reported success but the change did not take effect; make it manually"
@@ -609,13 +607,7 @@ class ToolboxBase:
 
         current = next((f for f in fields if str(f.get("name", "")).lower() == wanted["name"].lower()), None)
 
-        if current is None:
-            return False
-
-        if action.kind == "lengthen_field":
-            return (current.get("length") or 0) >= wanted["length"]
-
-        return True
+        return current is not None
 
     def purge_queue(self, queued_before: datetime | None = None) -> None:
 
@@ -1140,7 +1132,7 @@ class _ToolBoxSetup:
     def _warn_if_queue_input_feature_ids_too_short(queue_table: ToolboxTable) -> None:
         """
         Queue tables created before the input_feature_ids field was lengthened
-        keep their old length; set_up() does not alter existing fields.
+        keep their old length; neither set_up() nor upgrade() lengthens fields.
         """
 
         length = queue_table.get_field_length("input_feature_ids")
@@ -1150,7 +1142,7 @@ class _ToolBoxSetup:
                 f"Queue table field 'input_feature_ids' has length {length}, "
                 f"shorter than the current default of {QUEUE_INPUT_FEATURE_IDS_LENGTH}. "
                 f"Queue items are limited to roughly {length // 42} input features. "
-                "Run upgrade() to lengthen it."
+                "upgrade() cannot lengthen fields; recreating the queue table is the only way to raise the limit."
             )
 
     def set_up(self) -> "_ToolBoxSetup.ToolboxSetUpState | None":

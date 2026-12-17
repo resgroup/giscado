@@ -16,13 +16,12 @@ UpgradeActionKind = Literal[
     "add_table",
     "add_layer",
     "add_field",
-    "lengthen_field",
     "add_tool",
     "update_tool",
     "update_metadata",
 ]
 
-SCHEMA_ACTION_KINDS = ("add_table", "add_layer", "add_field", "lengthen_field")
+SCHEMA_ACTION_KINDS = ("add_table", "add_layer", "add_field")
 
 # Fields ArcGIS maintains itself; never reported as unexpected. Editor-tracking
 # names differ by platform (ArcGIS Online vs Enterprise), so the names a layer
@@ -246,16 +245,12 @@ def plan_fields(
             expected_length = expected_field.get("length")
             current_length = current.get("length")
 
+            # Not applied: ArcGIS Enterprise 11.5 reports success for length
+            # changes but leaves the field unchanged. Shorter is never applied.
             if expected_length is not None and current_length is not None and expected_length > current_length:
-                updated_field = deepcopy(current)
-                updated_field["length"] = expected_length
-                actions.append(
-                    UpgradeAction(
-                        kind="lengthen_field",
-                        target=target,
-                        description=f"lengthen field '{name}' from {current_length} to {expected_length}",
-                        payload={"layer_id": layer_id, "field": updated_field},
-                    )
+                notes.append(
+                    f"{target}.{name}: length is {current_length} but defined as {expected_length}; "
+                    "upgrade() cannot lengthen fields, so recreate the field to change it."
                 )
 
         # A required field in the service that the definition treats as

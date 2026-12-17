@@ -48,13 +48,13 @@ class TestPlanFields:
         assert actions[0].payload["field"]["nullable"] is True
         assert "as nullable" in actions[0].description
 
-    def test_lengthens_string_field(self):
-        current = {**_string("ids", length=2048), "sqlType": "sqlTypeNVarchar"}
-        actions, _ = plan_fields("queue", 5, [_string("ids", length=32768)], [current])
-        assert _kinds(actions) == ["lengthen_field"]
-        # Sends the existing field definition with only the length changed.
-        assert actions[0].payload["field"] == {**current, "length": 32768}
-        assert "2048 to 32768" in actions[0].description
+    def test_shorter_field_is_noted_not_lengthened(self):
+        actions, notes = plan_fields("queue", 5, [_string("ids", length=32768)], [_string("ids", length=2048)])
+        assert actions == []
+        assert notes == [
+            "queue.ids: length is 2048 but defined as 32768; "
+            "upgrade() cannot lengthen fields, so recreate the field to change it."
+        ]
 
     def test_never_shortens(self):
         actions, notes = plan_fields("queue", 5, [_string("ids", length=255)], [_string("ids", length=2048)])
@@ -270,7 +270,7 @@ class TestUpgradeReport:
         assert "Dry run" in report.summary()
 
     def test_failed_action_is_reported(self):
-        action = UpgradeAction("lengthen_field", "q", "lengthen", error="ArcGIS rejected the change")
+        action = UpgradeAction("add_field", "q", "add field 'x'", error="ArcGIS rejected the change")
         report = UpgradeReport(dry_run=False, actions=[action])
         assert report.failed == [action]
         assert not report.succeeded
@@ -326,6 +326,7 @@ class _FakeFeatureService:
         self.rows: dict[str, list] = {}
         self.reject_field_updates = reject_field_updates
         # Report success but change nothing, as ArcGIS Enterprise 11.5 does for field lengths.
+        # Applied to adding fields, the only field change upgrade() makes.
         self.ignore_field_updates = ignore_field_updates
         self.calls: list[str] = []
 
@@ -363,20 +364,11 @@ class _FakeFeatureService:
 
     def add_fields(self, layer_id, fields):
         self.calls.append(f"add_fields:{layer_id}:{[f['name'] for f in fields]}")
-        self._by_id(layer_id)["fields"].extend(deepcopy(fields))
-        return True
-
-    def update_fields(self, layer_id, fields):
-        self.calls.append(f"update_fields:{layer_id}:{[f['name'] for f in fields]}")
         if self.reject_field_updates:
             return False
         if self.ignore_field_updates:
             return True
-        entry = self._by_id(layer_id)
-        for f in fields:
-            for i, existing in enumerate(entry["fields"]):
-                if existing["name"] == f["name"]:
-                    entry["fields"][i] = deepcopy(f)
+        self._by_id(layer_id)["fields"].extend(deepcopy(fields))
         return True
 
     def get_layer_by_name(self, name):
@@ -484,7 +476,8 @@ class TestToolboxUpgrade:
         report = _toolbox(service).upgrade()
 
         assert report.dry_run
-        assert _kinds(report.actions) == ["lengthen_field", "add_field", "add_layer", "add_tool"]
+        assert _kinds(report.actions) == ["add_field", "add_layer", "add_tool"]
+        assert any("input_feature_ids: length is 2048 but defined as 32768" in n for n in report.notes)
         assert service.calls == []
         assert (service.entries, service.rows) == before
         # The new tool's URL is a placeholder until the hosted layer exists.
@@ -497,8 +490,11 @@ class TestToolboxUpgrade:
         report = toolbox.upgrade(dry_run=False)
 
         assert report.succeeded, report.summary()
+        # Fields are never lengthened; the short queue field is reported instead.
         queue_fields = {f["name"]: f for f in service.entries["ToolboxQueue"]["fields"]}
-        assert queue_fields["input_feature_ids"]["length"] == 32768
+        assert queue_fields["input_feature_ids"]["length"] == 2048
+        assert not any(call.startswith("update") for call in service.calls)
+        assert any("input_feature_ids: length is 2048" in n for n in report.notes)
         result_fields = {f["name"]: f for f in service.entries["results"]["fields"]}
         assert result_fields["score"]["nullable"] is True
         assert "sites" in service.entries
@@ -527,8 +523,8 @@ class TestToolboxUpgrade:
         report = _toolbox(service).upgrade(dry_run=False)
 
         assert not report.succeeded
-        assert [a.kind for a in report.failed] == ["lengthen_field"]
-        assert [a.kind for a in report.remaining] == ["lengthen_field"]
+        assert [a.kind for a in report.failed] == ["add_field"]
+        assert [a.kind for a in report.remaining] == ["add_field"]
         # Other changes still went ahead.
         assert "sites" in service.entries
 
@@ -539,9 +535,9 @@ class TestToolboxUpgrade:
         report = _toolbox(service).upgrade(dry_run=False)
 
         assert not report.succeeded
-        lengthen = [a for a in report.actions if a.kind == "lengthen_field"][0]
-        assert not lengthen.applied
-        assert "did not take effect" in lengthen.error
+        add_field = [a for a in report.actions if a.kind == "add_field"][0]
+        assert not add_field.applied
+        assert "did not take effect" in add_field.error
         summary = report.summary()
         assert "[FAILED (the portal reported success" in summary
         # Listed once as failed, not again as outstanding.
