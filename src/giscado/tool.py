@@ -1,4 +1,4 @@
-from typing import Callable, get_args
+from typing import Any, Callable, get_args
 import inspect
 
 from .gis import ToolboxGIS, ToolboxLayer, ToolboxFeature
@@ -44,6 +44,48 @@ class ToolContext:
         self.workspace_id = workspace_id
         self.toolbox_epsg = toolbox_epsg
 
+        # Populated by get_input_features() when requested features are not
+        # found; the toolbox fails the queue item if this is non-empty.
+        self.missing_input_feature_ids: list[str] = []
+
+    @staticmethod
+    def _normalise_guid(guid: str) -> str:
+        return str(guid).strip().strip("{}").upper()
+
+    @staticmethod
+    def _build_input_features_where(
+        globalid_field_name: str,
+        input_feature_ids: list[str],
+        workspace_id_field_name: str | None,
+        workspace_id: str,
+    ) -> str:
+
+        ids = ",".join(f"'{fid}'" for fid in input_feature_ids)
+        where = f"{globalid_field_name} IN ({ids})"
+
+        if workspace_id_field_name:
+            where += f" AND {workspace_id_field_name} = '{workspace_id}'"
+
+        return where
+
+    @staticmethod
+    def _get_attribute_case_insensitive(attributes: dict[str, Any], name: str) -> Any:
+
+        if name in attributes:
+            return attributes[name]
+
+        for key, value in attributes.items():
+            if key.lower() == name.lower():
+                return value
+
+        return None
+
+    @classmethod
+    def _find_missing_feature_ids(cls, requested_ids: list[str], returned_ids: list[str | None]) -> list[str]:
+
+        returned = {cls._normalise_guid(fid) for fid in returned_ids if fid is not None}
+        return [fid for fid in requested_ids if cls._normalise_guid(fid) not in returned]
+
     def get_input_features(self, return_centroid=False) -> list[ToolboxFeature] | None:
 
         if self._feature_input_type in ("multi", "single"):
@@ -62,8 +104,11 @@ class ToolContext:
 
             input_layer = self._input_layers[self._input_features_layer_key]
 
-            input_layer_where = (
-                f"{input_layer.globalid_field_name} IN ({','.join([f'\'{fid}\'' for fid in self._input_feature_ids])})"
+            input_layer_where = self._build_input_features_where(
+                globalid_field_name=input_layer.globalid_field_name,
+                input_feature_ids=self._input_feature_ids,
+                workspace_id_field_name=input_layer.workspace_id_field_name,
+                workspace_id=self.workspace_id,
             )
 
             input_features = input_layer.get_features(
@@ -75,9 +120,19 @@ class ToolContext:
                 self._message_handler.error(f"Failed to retrieve input features for workspace {self.workspace_id}.")
                 return None
 
-            if len(input_features) < 1:
-                self._message_handler.warning(
-                    f"No input features found for workspace {self.workspace_id} for input type {self._feature_input_type}."
+            missing = self._find_missing_feature_ids(
+                requested_ids=self._input_feature_ids,
+                returned_ids=[
+                    self._get_attribute_case_insensitive(feature.to_dict()["attributes"], input_layer.globalid_field_name)
+                    for feature in input_features
+                ],
+            )
+
+            if missing:
+                self.missing_input_feature_ids = missing
+                self._message_handler.error(
+                    f"{len(missing)} of {len(self._input_feature_ids)} input features were not found "
+                    f"for workspace {self.workspace_id}: {', '.join(missing)}."
                 )
                 return None
 

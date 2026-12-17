@@ -33,6 +33,17 @@ from .status_codes import (
     TOOLBOX_QUEUE_STATUS_PURGED,
 )
 
+# ~780 braced GUIDs as a JSON list (about 42 characters per feature).
+QUEUE_INPUT_FEATURE_IDS_LENGTH = 32768
+
+_GUID_HEX = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+_GUID_RE = re.compile(rf"^(\{{{_GUID_HEX}\}}|{_GUID_HEX})$")
+
+
+def is_guid(value: object) -> bool:
+    """True if value is a GUID string, with or without surrounding braces."""
+    return isinstance(value, str) and bool(_GUID_RE.fullmatch(value))
+
 
 class ToolboxBase:
 
@@ -131,6 +142,12 @@ class ToolboxBase:
             required_settings=self.settings,
         )
 
+        self._verify_input_layers(
+            input_layers=self.input_layers,
+            output_layers=self.output_layers,
+            input_layer_urls=input_layer_urls,
+        )
+
         self._gis = ToolboxGIS(
             arcgis_portal_url=arcgis_portal_url,
             arcgis_username=arcgis_username,
@@ -175,6 +192,40 @@ class ToolboxBase:
 
             if not required_setting.verify_value(value):
                 raise ValueError(f"Setting '{required_setting.name}' has an invalid value: {value}")
+
+    @staticmethod
+    def _verify_input_layers(
+        input_layers: list[InputLayerDefinition],
+        output_layers: list[OutputLayerDefinition],
+        input_layer_urls: dict[str, str],
+    ) -> None:
+
+        keys = [layer_def.key for layer_def in input_layers]
+
+        if len(keys) != len(set(keys)):
+            raise ValueError("Input layer keys must be unique.")
+
+        output_layer_names = {layer_def.name for layer_def in output_layers}
+
+        for layer_def in input_layers:
+
+            if not layer_def.hosted:
+                continue
+
+            if layer_def.key in input_layer_urls:
+                raise ValueError(
+                    f"Input layer '{layer_def.key}' is hosted by the toolbox; do not supply a URL for it in input_layer_urls."
+                )
+
+            if layer_def.key in output_layer_names:
+                raise ValueError(f"Hosted input layer '{layer_def.key}' has the same name as an output layer.")
+
+    @property
+    def _all_input_layer_urls(self) -> dict[str, str]:
+        """External input layer URLs merged with the URLs of hosted input layers."""
+
+        hosted_urls = self._set_up_state.hosted_input_layer_urls if self._set_up_state else {}
+        return {**self.input_layer_urls, **hosted_urls}
 
     @staticmethod
     def _are_tool_codes_unique(tools: list[Tool]) -> bool:
@@ -312,19 +363,20 @@ class ToolboxBase:
 
         logging.info("Retrieving input layers...")
         input_layers: dict[str, ToolboxLayer] = {}
-        input_layer_globalid_field_names: dict[str, str] = {}
+        input_layer_defs: dict[str, InputLayerDefinition] = {}
+        all_input_layer_urls = self._all_input_layer_urls
 
         for layer_def in self.input_layers:
 
-            if layer_def.key not in self.input_layer_urls:
+            if layer_def.key not in all_input_layer_urls:
                 raise ValueError(f"Input layer URL is required for input layer with key: {layer_def.key}")
 
             input_layers[layer_def.key] = self._gis.get_layer(
-                self.input_layer_urls[layer_def.key],
+                all_input_layer_urls[layer_def.key],
                 read_only=True,
             )
 
-            input_layer_globalid_field_names[layer_def.key] = layer_def.globalid_field_name
+            input_layer_defs[layer_def.key] = layer_def
 
         logging.info("Retrieving output layers...")
         output_layers: dict[str, ToolboxLayer] = {}
@@ -407,32 +459,40 @@ class ToolboxBase:
                     toolbox_epsg=self.epsg_code,
                     gis=self._gis,
                     layer=input_layer,
-                    globalid_field_name=input_layer_globalid_field_names[key],
+                    globalid_field_name=input_layer_defs[key].globalid_field_name,
                     message_handler=message_handler,
+                    workspace_id_field_name=input_layer_defs[key].workspace_id_field_name,
                 )
                 for key, input_layer in input_layers.items()
             }
 
+            context = ToolContext(
+                gis=self._gis,
+                workspace_id=workspace_id,
+                toolbox_epsg=self.epsg_code,
+                workspace_layer=workspace_layer,
+                workspace_globalid_field_name=self.workspace_globalid_field_name,
+                input_feature_ids=input_feature_ids,
+                feature_input_type=tool.feature_input_type,
+                input_features_layer_key=tool.input_layer_key,
+                input_layers=input_layers_with_context,
+                output_layers=output_layers_with_context,
+                settings=self.setting_values,
+                message_handler=message_handler,
+            )
+
             try:
-                success = tool(
-                    ToolContext(
-                        gis=self._gis,
-                        workspace_id=workspace_id,
-                        toolbox_epsg=self.epsg_code,
-                        workspace_layer=workspace_layer,
-                        workspace_globalid_field_name=self.workspace_globalid_field_name,
-                        input_feature_ids=input_feature_ids,
-                        feature_input_type=tool.feature_input_type,
-                        input_features_layer_key=tool.input_layer_key,
-                        input_layers=input_layers_with_context,
-                        output_layers=output_layers_with_context,
-                        settings=self.setting_values,
-                        message_handler=message_handler,
-                    )
-                )
+                success = tool(context)
             except Exception as e:
                 logging.error(f"Queue Item {object_id}: Exception during tool execution for tool code: {tool_code}: {e}")
                 self._fail(queue_table, row, "The tool encountered an unexpected error during execution.")
+                continue
+
+            if context.missing_input_feature_ids:
+                logging.error(
+                    f"Queue Item {object_id}: Input features not found: {context.missing_input_feature_ids}."
+                )
+                self._fail(queue_table, row)
                 continue
 
             if not success:
@@ -487,9 +547,24 @@ class ToolboxBase:
         if workspace_id is None:
             return False, "Workspace ID is required.", None, None
 
-        input_feature_ids = self._feature_guids_from_json(
-            queue_row["input_feature_ids"],
-        )
+        # Queue values are written by front ends and are later interpolated
+        # into query where clauses, so they must be well-formed GUIDs.
+        if not is_guid(workspace_id):
+            return False, f"Workspace ID is not a valid GUID: {workspace_id!r}.", None, None
+
+        try:
+            input_feature_ids = self._feature_guids_from_json(
+                queue_row["input_feature_ids"],
+            )
+        except ValueError as e:
+            return False, str(e), None, None
+
+        if input_feature_ids is not None:
+            invalid_ids = [fid for fid in input_feature_ids if not is_guid(fid)]
+            if invalid_ids:
+                shown = ", ".join(repr(fid) for fid in invalid_ids[:5])
+                more = f" (and {len(invalid_ids) - 5} more)" if len(invalid_ids) > 5 else ""
+                return False, f"Input feature IDs are not valid GUIDs: {shown}{more}.", None, None
 
         feature_input_valid, feature_input_message = self._feature_input_valid(
             tool.feature_input_type,
@@ -535,7 +610,11 @@ class ToolboxBase:
         if guid_json is None:
             return None
 
-        data = json.loads(guid_json)
+        try:
+            data = json.loads(guid_json)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Input feature IDs are not valid JSON: {e.msg}.") from e
+
         if not isinstance(data, list):
             raise ValueError("Invalid input feature IDs JSON list format.")
         return data
@@ -571,6 +650,7 @@ class _ToolBoxSetup:
             manifest_table_url: str,
             queue_table_url: str,
             output_layer_urls: dict[str, str],
+            hosted_input_layer_urls: dict[str, str] | None = None,
         ) -> None:
 
             if manifest_table_url is None or manifest_table_url.strip() == "":
@@ -582,6 +662,7 @@ class _ToolBoxSetup:
             self.manifest_table_url = manifest_table_url
             self.queue_table_url = queue_table_url
             self.output_layer_urls = output_layer_urls
+            self.hosted_input_layer_urls = hosted_input_layer_urls or {}
 
     def __init__(
         self,
@@ -601,6 +682,7 @@ class _ToolBoxSetup:
         self.queue_table_name = toolbox.queue_table_name
         self.manifest_table_name = toolbox.manifest_table_name
         self.output_layer_definitions = toolbox.output_layers
+        self.hosted_input_layer_definitions = [layer_def for layer_def in toolbox.input_layers if layer_def.hosted]
         self.input_layer_urls = input_layer_urls
 
     def get(self) -> "_ToolBoxSetup.ToolboxSetUpState | None":
@@ -633,6 +715,8 @@ class _ToolBoxSetup:
 
         queue_table_url = queue.url
 
+        self._warn_if_queue_input_feature_ids_too_short(queue)
+
         output_layers_urls = {}
 
         for output_layer_def in self.output_layer_definitions:
@@ -647,12 +731,72 @@ class _ToolBoxSetup:
 
             output_layers_urls[output_layer_def.name] = layer.url
 
+        hosted_input_layer_urls = {}
+
+        for input_layer_def in self.hosted_input_layer_definitions:
+
+            layer = feature_service.get_layer_by_name(
+                input_layer_def.key,
+            )
+
+            if layer is None:
+                logging.warning(f"Hosted input layer '{input_layer_def.key}' not found; toolbox is not fully set up.")
+                return None
+
+            hosted_input_layer_urls[input_layer_def.key] = layer.url
+
         logging.info("Toolbox manifest and queue tables found; toolbox is set up.")
         return _ToolBoxSetup.ToolboxSetUpState(
             manifest_table_url=manifest_table_url,
             queue_table_url=queue_table_url,
             output_layer_urls=output_layers_urls,
+            hosted_input_layer_urls=hosted_input_layer_urls,
         )
+
+    @staticmethod
+    def _warn_if_layer_fields_missing(
+        layer: ToolboxLayer,
+        layer_name: str,
+        layer_definition: dict,
+    ) -> None:
+        """
+        set_up() does not alter existing layers, so fields added to a layer
+        definition after the layer was created are not added. Log any such drift.
+        """
+
+        existing_field_names = layer.get_field_names()
+
+        if existing_field_names is None:
+            return
+
+        existing = {name.lower() for name in existing_field_names}
+
+        missing = [
+            field["name"] for field in layer_definition.get("fields", []) if field["name"].lower() not in existing
+        ]
+
+        if missing:
+            logging.warning(
+                f"Layer '{layer_name}' already exists but is missing fields from its definition: "
+                f"{', '.join(missing)}. set_up() does not alter existing layers; add the fields in ArcGIS."
+            )
+
+    @staticmethod
+    def _warn_if_queue_input_feature_ids_too_short(queue_table: ToolboxTable) -> None:
+        """
+        Queue tables created before the input_feature_ids field was lengthened
+        keep their old length; set_up() does not alter existing fields.
+        """
+
+        length = queue_table.get_field_length("input_feature_ids")
+
+        if length is not None and length < QUEUE_INPUT_FEATURE_IDS_LENGTH:
+            logging.warning(
+                f"Queue table field 'input_feature_ids' has length {length}, "
+                f"shorter than the current default of {QUEUE_INPUT_FEATURE_IDS_LENGTH}. "
+                f"Queue items are limited to roughly {length // 42} input features. "
+                "Increase the field length in ArcGIS to allow more."
+            )
 
     def set_up(self) -> "_ToolBoxSetup.ToolboxSetUpState | None":
 
@@ -729,6 +873,11 @@ class _ToolBoxSetup:
                 )
             else:
                 logging.info(f"{output_layer_definition.name} layer already exists; skipping addition.")
+                self._warn_if_layer_fields_missing(
+                    layer=feature_layer,
+                    layer_name=output_layer_definition.name,
+                    layer_definition=output_layer_definition.to_dict(),
+                )
 
             # if not layer.epsg_valid or layer.epsg is None:
             #     raise RuntimeError("Output layer does not have a valid EPSG code.")
@@ -740,15 +889,45 @@ class _ToolBoxSetup:
 
             output_layer_urls[output_layer_definition.name] = feature_layer.url
 
-        self._add_tools(manifest_table)
+        hosted_input_layer_urls = {}
+
+        for input_layer_definition in self.hosted_input_layer_definitions:
+
+            feature_layer = feature_service.get_layer_by_name(
+                input_layer_definition.key,
+            )
+
+            if feature_layer is None:
+                logging.info(f"Adding hosted input layer: {input_layer_definition.key}")
+                feature_layer = feature_service.add_layer(
+                    input_layer_definition.to_dict(),
+                )
+
+                if feature_layer is None:
+                    raise RuntimeError(f"Failed to create hosted input layer: {input_layer_definition.key}")
+            else:
+                logging.info(f"{input_layer_definition.key} layer already exists; skipping addition.")
+                self._warn_if_layer_fields_missing(
+                    layer=feature_layer,
+                    layer_name=input_layer_definition.key,
+                    layer_definition=input_layer_definition.to_dict(),
+                )
+
+            hosted_input_layer_urls[input_layer_definition.key] = feature_layer.url
+
+        self._add_tools(
+            manifest_table,
+            input_layer_urls={**self.input_layer_urls, **hosted_input_layer_urls},
+        )
 
         return _ToolBoxSetup.ToolboxSetUpState(
             manifest_table_url=manifest_table_url,
             queue_table_url=queue_table_url,
             output_layer_urls=output_layer_urls,
+            hosted_input_layer_urls=hosted_input_layer_urls,
         )
 
-    def _add_tools(self, manifest_table: ToolboxTable) -> None:
+    def _add_tools(self, manifest_table: ToolboxTable, input_layer_urls: dict[str, str]) -> None:
         if manifest_table is None:
             raise RuntimeError("Manifest table is required to add tools.")
 
@@ -783,13 +962,13 @@ class _ToolBoxSetup:
                         f"must have an input_layer_key defined."
                     )
 
-                if tool.input_layer_key not in self.input_layer_urls:
+                if tool.input_layer_key not in input_layer_urls:
                     raise ValueError(
                         f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
                         f"has an invalid input_layer_key: {tool.input_layer_key}"
                     )
 
-                input_layer_url = self.input_layer_urls[tool.input_layer_key]
+                input_layer_url = input_layer_urls[tool.input_layer_key]
 
                 if not tool.input_layer_globalid_field_name:
 
@@ -869,7 +1048,7 @@ class _ToolBoxSetup:
                         "name": "input_feature_ids",
                         "type": "esriFieldTypeString",
                         "alias": "input_feature_ids",
-                        "length": 2048,
+                        "length": QUEUE_INPUT_FEATURE_IDS_LENGTH,
                         "nullable": True,
                     },
                     {

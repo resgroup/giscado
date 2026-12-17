@@ -694,6 +694,22 @@ class ToolboxTable:
         self.url = url
         self._gis = gis
 
+    def get_field_length(self, field_name: str) -> int | None:
+        """Return the declared length of a field, or None if unavailable."""
+
+        try:
+            info = self._gis._session.get(self.url)
+        except Exception as e:
+            logging.warning(f"Failed to read table definition from {self.url}: {e}")
+            return None
+
+        for field in info.get("fields") or []:
+            if str(field.get("name", "")).lower() == field_name.lower():
+                length = field.get("length")
+                return int(length) if length is not None else None
+
+        return None
+
     def add_row(self, **kwargs: Any) -> bool:
 
         if not kwargs:
@@ -799,6 +815,17 @@ class ToolboxLayer:
     @property
     def read_only(self) -> bool:
         return self._read_only
+
+    def get_field_names(self) -> list[str] | None:
+        """Return the names of the layer's fields, or None if unavailable."""
+
+        try:
+            info = self._gis._session.get(self.url)
+        except Exception as e:
+            logging.warning(f"Failed to read layer definition from {self.url}: {e}")
+            return None
+
+        return [str(field.get("name", "")) for field in info.get("fields") or []]
 
     def delete_features(self, where: str) -> bool:
 

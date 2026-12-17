@@ -16,6 +16,7 @@ class InputLayer:
         layer: ToolboxLayer,
         globalid_field_name: str,
         message_handler: MessageHandler,
+        workspace_id_field_name: str | None = None,
     ) -> None:
 
         if gis is None:
@@ -41,6 +42,9 @@ class InputLayer:
 
         self.toolbox_epsg = toolbox_epsg
         self.globalid_field_name = globalid_field_name
+        # Set for layers shared across workspaces (hosted input layers);
+        # feature lookups are then restricted to the current workspace.
+        self.workspace_id_field_name = workspace_id_field_name
         self.geometry_definition = layer.geometry_definition
 
         self._gis = gis
