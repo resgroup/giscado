@@ -185,7 +185,7 @@ toolbox.process_queue()
 
 A `ToolboxBase` subclass is the entry point for your processing pipeline. You define your tools, input layers, output layers, and settings as class attributes.
 
-When instantiated, the toolbox connects to ArcGIS and checks whether the associated Feature Service already exists. `set_up()` is a one-time deployment step that creates the Feature Service, output layers, hosted input layers, queue table, and manifest table if they are absent, or updates metadata if they already exist (safe to re-run). It does not need to be called by the worker process on every run.
+When instantiated, the toolbox connects to ArcGIS and checks whether the associated Feature Service already exists. `set_up()` is a one-time deployment step that creates the Feature Service, output layers, hosted input layers, queue table, and manifest table if they are absent. Once a toolbox is set up, calling `set_up()` again does nothing; use `upgrade()` to apply later changes to the toolbox's definition (see [Upgrading a Deployed Toolbox](#upgrading-a-deployed-toolbox)). Neither needs to be called by the worker process on every run.
 
 ### Tool
 
@@ -277,6 +277,36 @@ Tools reference hosted and external input layers in the same way, through `input
 
 If any of a queue item's input feature IDs are not found (for example, because the feature was deleted after the item was queued), `get_input_features()` logs the missing IDs and returns `None`, and the queue item is marked `FAILED`.
 
+### Upgrading a Deployed Toolbox
+
+When you change a toolbox's definition after it has been deployed (a new output layer, a new field, a new tool, or a new version of giscado with a larger queue field), run `upgrade()` to bring the Feature Service up to date. It only makes non-destructive changes:
+
+| Change | Applied |
+|---|---|
+| Missing queue, manifest, output or hosted input layer/table | Added |
+| Missing field | Added; required fields are added as nullable, because existing rows have no value |
+| String field shorter than its definition | Lengthened (never shortened) |
+| Tool missing from the manifest | Added |
+| Manifest row that differs from its tool (e.g. a new input layer URL) | Updated; old and new values are logged |
+| Service description or tags | Updated (empty values in the definition are left alone) |
+
+Anything else is reported and left alone for you to review: a changed field type or geometry type, a missing OID or GlobalID field, a field required in the service but optional in its definition, and fields, layers or tools that exist in the service but are no longer defined.
+
+`upgrade()` is a dry run by default. It returns an `UpgradeReport` and logs a summary:
+
+```python
+report = toolbox.upgrade()            # dry run: shows planned changes, changes nothing
+print(report.summary())
+
+report = toolbox.upgrade(dry_run=False)  # applies the changes
+if not report.succeeded:
+    print(report.summary())           # failed or still-outstanding changes
+```
+
+After applying, `upgrade()` re-reads the schema to confirm each change took effect; anything still outstanding is listed in `report.remaining`. It is safe to run again. Run it as a deployment step, not from the worker.
+
+Lengthening a field relies on the portal accepting `updateDefinition` for an existing hosted field. Try `upgrade()` on a test toolbox before running it against production.
+
 ### Settings
 
 Settings are typed configuration values passed at instantiation and made available inside tool actions via `context.get_setting()`. Declare them with `SettingDefinition`:
@@ -293,7 +323,7 @@ giscado validates that all declared settings are present and correctly typed at 
 
 ### Queue Lifecycle
 
-The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); `set_up()` does not change existing fields, and giscado logs a warning when it finds the shorter field. Increase the field length in ArcGIS to lift the limit.
+The queue table's `input_feature_ids` field holds the selected feature GlobalIDs as a JSON list, up to 32,768 characters (roughly 780 features). Queue tables created by earlier versions of giscado have a 2,048-character field (roughly 48 features); giscado logs a warning when it finds the shorter field, and `upgrade()` lengthens it.
 
 Each queue item passes through the following states:
 
@@ -381,6 +411,7 @@ src/giscado/
 ├── input.py             # InputLayer
 ├── output.py            # OutputLayer
 ├── messaging.py         # Queue-row message handler
+├── upgrade.py           # Planning for upgrade()
 └── status_codes.py      # Queue status constants
 ```
 

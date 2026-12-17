@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Hosted input layers: `InputLayerDefinition(hosted=True)` provisions an input layer inside the toolbox Feature Service during `set_up()`, with a `globalid` GlobalID field, a `workspace_id` field and optional extra fields. Hosted input layer URLs are recorded in the manifest like external ones.
 - A warning when an existing queue table's `input_feature_ids` field is shorter than the current default.
-- A warning when `set_up()` finds an existing output or hosted input layer that is missing fields from its definition.
+- `ToolboxBase.upgrade(dry_run=True)` brings a deployed toolbox up to date with its definition using only non-destructive changes: it adds missing tables, layers, fields and manifest tools, lengthens string fields, updates changed manifest rows and service metadata, and reports anything else without changing it. Returns an `UpgradeReport`.
+- A warning when `set_up()` finds an existing output or hosted input layer that is missing fields from its definition. This only runs when `set_up()` completes a partly set-up service; use `upgrade()` for toolboxes that are already set up.
 
 ### Changed
 
