@@ -177,16 +177,15 @@ def manifest_row_for_tool(tool: Tool, input_layer_urls: dict[str, str]) -> dict:
         input_layer_url = input_layer_urls[tool.input_layer_key]
 
         if not tool.input_layer_globalid_field_name:
-
-            if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
-                raise ValueError(
-                    f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
-                    f"{tool.input_layer_globalid_field_name}"
-                )
-
             raise ValueError(
                 f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
                 f"must have an input_layer_globalid_field_name defined."
+            )
+
+        if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
+            raise ValueError(
+                f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
+                f"{tool.input_layer_globalid_field_name}"
             )
 
         input_layer_globalid_field_name = tool.input_layer_globalid_field_name
@@ -308,6 +307,14 @@ class ToolboxBase:
             input_layer_urls=input_layer_urls,
         )
 
+        # Checked before connecting, so set_up() and upgrade() cannot write
+        # part of the schema and then fail on a misconfigured tool.
+        self._verify_tools(
+            tools=self.tools,
+            input_layers=self.input_layers,
+            input_layer_urls=input_layer_urls,
+        )
+
         self._gis = ToolboxGIS(
             arcgis_portal_url=arcgis_portal_url,
             arcgis_username=arcgis_username,
@@ -380,6 +387,45 @@ class ToolboxBase:
             if layer_def.key in output_layer_names:
                 raise ValueError(f"Hosted input layer '{layer_def.key}' has the same name as an output layer.")
 
+    @staticmethod
+    def _verify_tools(
+        tools: list[Tool],
+        input_layers: list[InputLayerDefinition],
+        input_layer_urls: dict[str, str],
+    ) -> None:
+        """
+        Every single/multi tool must read from a declared input layer, and an
+        external input layer must have a URL. Hosted layers get theirs from
+        set_up() or upgrade().
+        """
+
+        layers_by_key = {layer_def.key: layer_def for layer_def in input_layers}
+
+        for tool in tools:
+
+            if tool.feature_input_type not in ("multi", "single"):
+                continue
+
+            layer_def = layers_by_key.get(tool.input_layer_key or "")
+
+            if layer_def is None:
+                raise ValueError(
+                    f"Tool '{tool.name}' has input_layer_key '{tool.input_layer_key}', which is not one of the "
+                    f"toolbox's input layers: {sorted(layers_by_key)}."
+                )
+
+            if not layer_def.hosted and tool.input_layer_key not in input_layer_urls:
+                raise ValueError(
+                    f"Tool '{tool.name}' reads from input layer '{tool.input_layer_key}', "
+                    "but no URL was supplied for it in input_layer_urls."
+                )
+
+            if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
+                raise ValueError(
+                    f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
+                    f"{tool.input_layer_globalid_field_name}"
+                )
+
     @property
     def _all_input_layer_urls(self) -> dict[str, str]:
         """External input layer URLs merged with the URLs of hosted input layers."""
@@ -438,6 +484,13 @@ class ToolboxBase:
         reports success for length changes but does not make them. With
         dry_run=True (the default) nothing is changed.
         """
+
+        # Fail before any change is written, not part-way through.
+        self._verify_tools(
+            tools=self.tools,
+            input_layers=self.input_layers,
+            input_layer_urls=self.input_layer_urls,
+        )
 
         feature_service = self._gis.find_feature_service(self.feature_service_name)
 

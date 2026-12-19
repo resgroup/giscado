@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The queue table's `input_feature_ids` field is now 32,768 characters long (was 2,048), allowing roughly 780 input features per queue item. Applies to newly created queue tables only.
 - Input feature lookups on hosted input layers are also filtered by the queue item's `workspace_id`.
 - A queue item now fails if any of its input feature IDs are not found. Previously the tool ran on whichever features were found.
+- Toolboxes now check their tools when created: every single- or multi-feature tool's `input_layer_key` must name a declared input layer, an external input layer must have a URL in `input_layer_urls`, and `input_layer_globalid_field_name` must be a valid field name. Previously a mistyped key was only caught part-way through `set_up()` or `upgrade()`, after some schema changes had been written.
 - Queue items are validated before processing: `workspace_id` and every input feature ID must be a GUID (braces optional), and malformed `input_feature_ids` JSON fails the item instead of stopping queue processing.
 
 ## [0.1.0] - 2026-04-01

@@ -547,3 +547,17 @@ class TestToolboxUpgrade:
         toolbox = _toolbox(None)
         with pytest.raises(RuntimeError, match="set_up"):
             toolbox.upgrade()
+
+    def test_misconfigured_tool_fails_before_any_change(self):
+        service = _old_deployment()
+        before = deepcopy((service.entries, service.rows))
+        toolbox = _toolbox(service)
+        toolbox.tools = [
+            Tool(name="Typo Tool", code="typo", action=_action, feature_input_type="multi", input_layer_key="site"),
+        ]
+
+        with pytest.raises(ValueError, match="not one of the toolbox's input layers"):
+            toolbox.upgrade(dry_run=False)
+
+        assert service.calls == []
+        assert (service.entries, service.rows) == before
