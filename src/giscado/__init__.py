@@ -17,6 +17,8 @@ from .gis import (
 
 from .output import OutputLayer
 
+from .upgrade import UpgradeAction, UpgradeReport
+
 from .input import InputLayer
 
 from .status_codes import (
@@ -41,6 +43,8 @@ __all__ = [
     "ToolboxBoundingBox",
     "ToolboxRow",
     "OutputLayer",
+    "UpgradeAction",
+    "UpgradeReport",
     "InputLayer",
     "TOOLBOX_QUEUE_STATUS_QUEUED",
     "TOOLBOX_QUEUE_STATUS_PROCESSING",

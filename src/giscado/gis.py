@@ -1,5 +1,5 @@
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 import json
 import logging
@@ -150,6 +150,7 @@ class _PortalItem:
     title: str
     description: str | None
     owner: str
+    tags: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +178,7 @@ class ToolboxFeatureService:
         self.url = item.url
         self.name = item.title
         self.description = item.description
+        self.tags = item.tags
 
     # ------------------------------------------------------------------
     # Metadata
@@ -277,6 +279,46 @@ class ToolboxFeatureService:
             return self.get_layer_by_name(layer_name)
         logging.error("Failed to add layer to feature service.")
         return None
+
+    def get_schema(self) -> dict[str, list[dict]]:
+        """
+        Return the service's layers and tables with their full definitions
+        (id, name, geometryType, fields), as {"layers": [...], "tables": [...]}.
+        """
+
+        info = self._service_info()
+        schema: dict[str, list[dict]] = {"layers": [], "tables": []}
+
+        for kind in ("layers", "tables"):
+            for entry in info.get(kind) or []:
+                definition = self._gis._session.get(f"{self.url}/{entry['id']}")
+                schema[kind].append(
+                    {
+                        "id": entry["id"],
+                        "name": definition.get("name", entry.get("name")),
+                        "geometryType": definition.get("geometryType"),
+                        "fields": definition.get("fields") or [],
+                        "editFieldsInfo": definition.get("editFieldsInfo") or {},
+                    }
+                )
+
+        return schema
+
+    def get_layer_fields(self, layer_id: int) -> list[dict]:
+        """Return the field definitions of one layer or table in the service."""
+        return self._gis._session.get(f"{self.url}/{layer_id}").get("fields") or []
+
+    def add_fields(self, layer_id: int, fields: list[dict]) -> bool:
+        """Add fields to an existing layer or table."""
+
+        res = self._gis._session.post(
+            f"{self._admin_url}/{layer_id}/addToDefinition",
+            data={
+                "addToDefinition": json.dumps({"fields": fields}),
+                "async": "false",
+            },
+        )
+        return _check_schema_change_success(res)
 
     def update_definition(self, definition: dict) -> bool:
         res = self._gis._session.post(
@@ -1512,6 +1554,7 @@ class ToolboxGIS:
                     title=item["title"],
                     description=item.get("description"),
                     owner=item.get("owner", self._session.username),
+                    tags=list(item.get("tags") or []),
                 )
                 return ToolboxFeatureService(gis=self, item=portal_item)
 

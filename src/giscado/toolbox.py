@@ -25,6 +25,16 @@ from .definitions import (
 
 from .output import OutputLayer
 
+from .upgrade import (
+    SCHEMA_ACTION_KINDS,
+    ExpectedSchemaItem,
+    UpgradeAction,
+    UpgradeReport,
+    plan_manifest,
+    plan_metadata,
+    plan_schema,
+)
+
 from .status_codes import (
     TOOLBOX_QUEUE_STATUS_QUEUED,
     TOOLBOX_QUEUE_STATUS_PROCESSING,
@@ -43,6 +53,155 @@ _GUID_RE = re.compile(rf"^(\{{{_GUID_HEX}\}}|{_GUID_HEX})$")
 def is_guid(value: object) -> bool:
     """True if value is a GUID string, with or without surrounding braces."""
     return isinstance(value, str) and bool(_GUID_RE.fullmatch(value))
+
+
+def queue_table_definition(name: str) -> dict:
+    return {
+        "name": name,
+        "description": "ToolBox Queue Table",
+        "type": "Table",
+        "fields": [
+            {
+                "name": "objectid",
+                "type": "esriFieldTypeOID",
+                "alias": "objectid",
+                "nullable": False,
+            },
+            {
+                "name": "tool_code",
+                "type": "esriFieldTypeString",
+                "alias": "tool_code",
+                "nullable": False,
+            },
+            {
+                "name": "workspace_id",
+                "type": "esriFieldTypeGUID",
+                "alias": "workspace_id",
+                "nullable": False,
+            },
+            {
+                "name": "input_feature_ids",
+                "type": "esriFieldTypeString",
+                "alias": "input_feature_ids",
+                "length": QUEUE_INPUT_FEATURE_IDS_LENGTH,
+                "nullable": True,
+            },
+            {
+                "name": "status_code",
+                "type": "esriFieldTypeInteger",
+                "alias": "status_code",
+                "nullable": False,
+            },
+            {
+                "name": "message",
+                "type": "esriFieldTypeString",
+                "alias": "message",
+                "nullable": True,
+                "length": 2048,
+            },
+        ],
+        "objectIdField": "objectid",
+    }
+
+
+def manifest_table_definition(name: str) -> dict:
+    return {
+        "name": name,
+        "description": "ToobBox Manifest Table",
+        "type": "Table",
+        "fields": [
+            {
+                "name": "objectid",
+                "type": "esriFieldTypeOID",
+                "alias": "objectid",
+            },
+            {
+                "name": "tool_code",
+                "type": "esriFieldTypeString",
+                "alias": "tool_code",
+                "length": 64,
+                "nullable": False,
+            },
+            {
+                "name": "tool_name",
+                "type": "esriFieldTypeString",
+                "alias": "tool_name",
+                "length": 64,
+                "nullable": False,
+            },
+            {
+                "name": "feature_input_type",
+                "type": "esriFieldTypeString",
+                "alias": "feature_input_type",
+                "length": 32,
+                "nullable": False,
+            },
+            {
+                "name": "input_layer_url",
+                "type": "esriFieldTypeString",
+                "alias": "input_layer_url",
+                "length": 2048,
+                "nullable": True,
+            },
+            {
+                "name": "input_layer_globalid_field_name",
+                "type": "esriFieldTypeString",
+                "alias": "input_layer_globalid_field_name",
+                "length": 255,
+                "nullable": True,
+            },
+        ],
+        "objectIdField": "objectid",
+    }
+
+
+def manifest_row_for_tool(tool: Tool, input_layer_urls: dict[str, str]) -> dict:
+    """The manifest row set_up() and upgrade() write for a tool."""
+
+    if tool.feature_input_type not in ("multi", "single", "none"):
+        raise ValueError(f"Tool '{tool.name}' has invalid feature_input_type: {tool.feature_input_type}")
+
+    if tool.feature_input_type in ("multi", "single"):
+        if tool.input_layer_key is None:
+            raise ValueError(
+                f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
+                f"must have an input_layer_key defined."
+            )
+
+        if tool.input_layer_key not in input_layer_urls:
+            raise ValueError(
+                f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
+                f"has an invalid input_layer_key: {tool.input_layer_key}"
+            )
+
+        input_layer_url = input_layer_urls[tool.input_layer_key]
+
+        if not tool.input_layer_globalid_field_name:
+            raise ValueError(
+                f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
+                f"must have an input_layer_globalid_field_name defined."
+            )
+
+        if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
+            raise ValueError(
+                f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
+                f"{tool.input_layer_globalid_field_name}"
+            )
+
+        input_layer_globalid_field_name = tool.input_layer_globalid_field_name
+
+    else:
+
+        input_layer_url = None
+        input_layer_globalid_field_name = None
+
+    return {
+        "tool_code": tool.code,
+        "tool_name": tool.name,
+        "feature_input_type": tool.feature_input_type,
+        "input_layer_url": input_layer_url,
+        "input_layer_globalid_field_name": input_layer_globalid_field_name,
+    }
 
 
 class ToolboxBase:
@@ -148,6 +307,14 @@ class ToolboxBase:
             input_layer_urls=input_layer_urls,
         )
 
+        # Checked before connecting, so set_up() and upgrade() cannot write
+        # part of the schema and then fail on a misconfigured tool.
+        self._verify_tools(
+            tools=self.tools,
+            input_layers=self.input_layers,
+            input_layer_urls=input_layer_urls,
+        )
+
         self._gis = ToolboxGIS(
             arcgis_portal_url=arcgis_portal_url,
             arcgis_username=arcgis_username,
@@ -220,6 +387,45 @@ class ToolboxBase:
             if layer_def.key in output_layer_names:
                 raise ValueError(f"Hosted input layer '{layer_def.key}' has the same name as an output layer.")
 
+    @staticmethod
+    def _verify_tools(
+        tools: list[Tool],
+        input_layers: list[InputLayerDefinition],
+        input_layer_urls: dict[str, str],
+    ) -> None:
+        """
+        Every single/multi tool must read from a declared input layer, and an
+        external input layer must have a URL. Hosted layers get theirs from
+        set_up() or upgrade().
+        """
+
+        layers_by_key = {layer_def.key: layer_def for layer_def in input_layers}
+
+        for tool in tools:
+
+            if tool.feature_input_type not in ("multi", "single"):
+                continue
+
+            layer_def = layers_by_key.get(tool.input_layer_key or "")
+
+            if layer_def is None:
+                raise ValueError(
+                    f"Tool '{tool.name}' has input_layer_key '{tool.input_layer_key}', which is not one of the "
+                    f"toolbox's input layers: {sorted(layers_by_key)}."
+                )
+
+            if not layer_def.hosted and tool.input_layer_key not in input_layer_urls:
+                raise ValueError(
+                    f"Tool '{tool.name}' reads from input layer '{tool.input_layer_key}', "
+                    "but no URL was supplied for it in input_layer_urls."
+                )
+
+            if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
+                raise ValueError(
+                    f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
+                    f"{tool.input_layer_globalid_field_name}"
+                )
+
     @property
     def _all_input_layer_urls(self) -> dict[str, str]:
         """External input layer URLs merged with the URLs of hosted input layers."""
@@ -250,7 +456,7 @@ class ToolboxBase:
     def set_up(self) -> None:
 
         if self.is_set_up:
-            logging.info("Toolbox is already set up.")
+            logging.info("Toolbox is already set up. To apply definition changes to it, use upgrade().")
             return
 
         self._set_up_state = _ToolBoxSetup(
@@ -261,6 +467,200 @@ class ToolboxBase:
 
         if not self._set_up_state:
             raise RuntimeError("Toolbox setup failed. Check logs for details.")
+
+    def upgrade(self, dry_run: bool = True) -> UpgradeReport:
+        """
+        Bring an existing toolbox Feature Service up to date with this
+        toolbox's definition, using only non-destructive changes:
+
+        - add missing tables and layers (queue, manifest, output, hosted input)
+        - add missing fields (required fields are added as nullable)
+        - add missing tools to the manifest and update changed manifest rows
+        - update the service description and tags
+
+        Anything else (type or geometry changes, fields shorter than defined,
+        fields or tools no longer defined, ...) is listed in the report's notes
+        and left alone. Fields are never lengthened: ArcGIS Enterprise 11.5
+        reports success for length changes but does not make them. With
+        dry_run=True (the default) nothing is changed.
+        """
+
+        # Fail before any change is written, not part-way through.
+        self._verify_tools(
+            tools=self.tools,
+            input_layers=self.input_layers,
+            input_layer_urls=self.input_layer_urls,
+        )
+
+        feature_service = self._gis.find_feature_service(self.feature_service_name)
+
+        if feature_service is None:
+            raise RuntimeError(
+                f"Feature service '{self.feature_service_name}' not found; run set_up() to create it."
+            )
+
+        report = UpgradeReport(dry_run=dry_run)
+
+        schema_actions, schema_notes = plan_schema(
+            self._expected_schema(),
+            feature_service.get_schema(),
+        )
+        report.notes.extend(schema_notes)
+
+        if dry_run:
+
+            report.actions.extend(schema_actions)
+            report.actions.extend(self._plan_manifest_and_metadata(feature_service, report.notes))
+
+            logging.info(f"Upgrade dry run for {self.feature_service_name}:\n{report.summary()}")
+            return report
+
+        for action in schema_actions:
+            self._apply_upgrade_action(feature_service, None, action)
+            report.actions.append(action)
+
+        # Manifest rows need the URLs of any layers just added, so plan them now.
+        manifest_table = feature_service.get_table_by_name(self.manifest_table_name)
+
+        for action in self._plan_manifest_and_metadata(feature_service, report.notes):
+            self._apply_upgrade_action(feature_service, manifest_table, action)
+            report.actions.append(action)
+
+        # Re-read the schema to confirm the changes took effect.
+        report.remaining, _ = plan_schema(self._expected_schema(), feature_service.get_schema())
+
+        self._set_up_state = _ToolBoxSetup(
+            toolbox=self,
+            gis=self._gis,
+            input_layer_urls=self.input_layer_urls,
+        ).get()
+
+        log = logging.info if report.succeeded else logging.error
+        log(f"Upgrade of {self.feature_service_name}:\n{report.summary()}")
+
+        return report
+
+    def _expected_schema(self) -> list[ExpectedSchemaItem]:
+
+        expected = [
+            ExpectedSchemaItem("table", manifest_table_definition(self.manifest_table_name)),
+            ExpectedSchemaItem("table", queue_table_definition(self.queue_table_name)),
+        ]
+        expected += [ExpectedSchemaItem("layer", layer_def.to_dict()) for layer_def in self.output_layers]
+        expected += [
+            ExpectedSchemaItem("layer", layer_def.to_dict()) for layer_def in self.input_layers if layer_def.hosted
+        ]
+
+        return expected
+
+    def _plan_manifest_and_metadata(
+        self,
+        feature_service: ToolboxFeatureService,
+        notes: list[str],
+    ) -> list[UpgradeAction]:
+
+        actions: list[UpgradeAction] = []
+
+        hosted_urls: dict[str, str] = {}
+        for layer_def in self.input_layers:
+            if not layer_def.hosted:
+                continue
+            layer = feature_service.get_layer_by_name(layer_def.key)
+            # A layer only planned (dry run) has no URL yet.
+            hosted_urls[layer_def.key] = layer.url if layer is not None else f"<new hosted layer: {layer_def.key}>"
+
+        input_layer_urls = {**self.input_layer_urls, **hosted_urls}
+        desired_rows = [manifest_row_for_tool(tool, input_layer_urls) for tool in self.tools]
+
+        manifest_table = feature_service.get_table_by_name(self.manifest_table_name)
+        existing_rows = []
+        if manifest_table is not None:
+            existing_rows = [row.to_dict() for row in (manifest_table.query(where="1=1") or [])]
+
+        manifest_actions, manifest_notes = plan_manifest(desired_rows, existing_rows)
+        actions.extend(manifest_actions)
+        notes.extend(manifest_notes)
+
+        metadata_action = plan_metadata(
+            expected_description=self.feature_service_description,
+            expected_tags=self.tags,
+            current_description=feature_service.description,
+            current_tags=feature_service.tags,
+        )
+        if metadata_action is not None:
+            actions.append(metadata_action)
+
+        return actions
+
+    @staticmethod
+    def _apply_upgrade_action(
+        feature_service: ToolboxFeatureService,
+        manifest_table: ToolboxTable | None,
+        action: UpgradeAction,
+    ) -> None:
+
+        payload = action.payload
+
+        try:
+            if action.kind == "add_table":
+                action.applied = feature_service.add_table(payload["definition"]) is not None
+
+            elif action.kind == "add_layer":
+                action.applied = feature_service.add_layer(payload["definition"]) is not None
+
+            elif action.kind == "add_field":
+                action.applied = feature_service.add_fields(payload["layer_id"], [payload["field"]])
+
+            elif action.kind in ("add_tool", "update_tool"):
+                if manifest_table is None:
+                    action.error = "manifest table not found"
+                    return
+                if action.kind == "add_tool":
+                    action.applied = manifest_table.add_row(**payload["row"])
+                else:
+                    row = ToolboxRow({**payload["current"], **payload["changes"]})
+                    action.applied = manifest_table.update_row(row)
+
+            elif action.kind == "update_metadata":
+                feature_service.update_metadata(
+                    description=payload.get("description"),
+                    tags=payload.get("tags"),
+                )
+                action.applied = True
+
+            else:
+                action.error = f"unknown action kind: {action.kind}"
+                return
+
+        except Exception as e:
+            action.applied = False
+            action.error = str(e)
+            return
+
+        if action.applied and action.kind == "add_field":
+            # Some portals report success for field changes they do not make
+            # (ArcGIS Enterprise 11.5 does for length changes), so check.
+            action.applied = ToolboxBase._field_change_took_effect(feature_service, action)
+            if not action.applied:
+                action.error = "the portal reported success but the change did not take effect; make it manually"
+
+        if not action.applied and action.error is None:
+            action.error = "ArcGIS rejected the change" if action.kind in SCHEMA_ACTION_KINDS else "update failed"
+
+    @staticmethod
+    def _field_change_took_effect(feature_service: ToolboxFeatureService, action: UpgradeAction) -> bool:
+
+        wanted = action.payload["field"]
+
+        try:
+            fields = feature_service.get_layer_fields(action.payload["layer_id"])
+        except Exception as e:
+            logging.warning(f"Could not re-read fields to confirm '{action.description}': {e}")
+            return False
+
+        current = next((f for f in fields if str(f.get("name", "")).lower() == wanted["name"].lower()), None)
+
+        return current is not None
 
     def purge_queue(self, queued_before: datetime | None = None) -> None:
 
@@ -778,14 +1178,14 @@ class _ToolBoxSetup:
         if missing:
             logging.warning(
                 f"Layer '{layer_name}' already exists but is missing fields from its definition: "
-                f"{', '.join(missing)}. set_up() does not alter existing layers; add the fields in ArcGIS."
+                f"{', '.join(missing)}. set_up() does not alter existing layers; run upgrade() to add them."
             )
 
     @staticmethod
     def _warn_if_queue_input_feature_ids_too_short(queue_table: ToolboxTable) -> None:
         """
         Queue tables created before the input_feature_ids field was lengthened
-        keep their old length; set_up() does not alter existing fields.
+        keep their old length; neither set_up() nor upgrade() lengthens fields.
         """
 
         length = queue_table.get_field_length("input_feature_ids")
@@ -795,7 +1195,7 @@ class _ToolBoxSetup:
                 f"Queue table field 'input_feature_ids' has length {length}, "
                 f"shorter than the current default of {QUEUE_INPUT_FEATURE_IDS_LENGTH}. "
                 f"Queue items are limited to roughly {length // 42} input features. "
-                "Increase the field length in ArcGIS to allow more."
+                "upgrade() cannot lengthen fields; recreating the queue table is the only way to raise the limit."
             )
 
     def set_up(self) -> "_ToolBoxSetup.ToolboxSetUpState | None":
@@ -952,51 +1352,7 @@ class _ToolBoxSetup:
                 logging.info(f"Tool already exists in manifest: {tool.name}")
                 continue
 
-            if tool.feature_input_type not in ("multi", "single", "none"):
-                raise ValueError(f"Tool '{tool.name}' has invalid feature_input_type: {tool.feature_input_type}")
-
-            if tool.feature_input_type in ("multi", "single"):
-                if tool.input_layer_key is None:
-                    raise ValueError(
-                        f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
-                        f"must have an input_layer_key defined."
-                    )
-
-                if tool.input_layer_key not in input_layer_urls:
-                    raise ValueError(
-                        f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
-                        f"has an invalid input_layer_key: {tool.input_layer_key}"
-                    )
-
-                input_layer_url = input_layer_urls[tool.input_layer_key]
-
-                if not tool.input_layer_globalid_field_name:
-
-                    if not ToolboxGIS.verify_attribute_name(tool.input_layer_globalid_field_name):
-                        raise ValueError(
-                            f"Tool '{tool.name}' has an invalid input_layer_globalid_field_name: "
-                            f"{tool.input_layer_globalid_field_name}"
-                        )
-
-                    raise ValueError(
-                        f"Tool '{tool.name}' with feature_input_type '{tool.feature_input_type}' "
-                        f"must have an input_layer_globalid_field_name defined."
-                    )
-
-                input_layer_globalid_field_name = tool.input_layer_globalid_field_name
-
-            else:
-
-                input_layer_url = None
-                input_layer_globalid_field_name = None
-
-            success = manifest_table.add_row(
-                tool_code=tool.code,
-                tool_name=tool.name,
-                feature_input_type=tool.feature_input_type,
-                input_layer_url=input_layer_url,
-                input_layer_globalid_field_name=input_layer_globalid_field_name,
-            )
+            success = manifest_table.add_row(**manifest_row_for_tool(tool, input_layer_urls))
 
             if not success:
                 raise RuntimeError(f"Failed to add tool to manifest: {tool.name}")
@@ -1021,52 +1377,7 @@ class _ToolBoxSetup:
     def _add_queue_table(self, feature_service: ToolboxFeatureService) -> ToolboxTable:
 
         queue_table = feature_service.add_table(
-            {
-                "name": self.queue_table_name,
-                "description": "ToolBox Queue Table",
-                "type": "Table",
-                "fields": [
-                    {
-                        "name": "objectid",
-                        "type": "esriFieldTypeOID",
-                        "alias": "objectid",
-                        "nullable": False,
-                    },
-                    {
-                        "name": "tool_code",
-                        "type": "esriFieldTypeString",
-                        "alias": "tool_code",
-                        "nullable": False,
-                    },
-                    {
-                        "name": "workspace_id",
-                        "type": "esriFieldTypeGUID",
-                        "alias": "workspace_id",
-                        "nullable": False,
-                    },
-                    {
-                        "name": "input_feature_ids",
-                        "type": "esriFieldTypeString",
-                        "alias": "input_feature_ids",
-                        "length": QUEUE_INPUT_FEATURE_IDS_LENGTH,
-                        "nullable": True,
-                    },
-                    {
-                        "name": "status_code",
-                        "type": "esriFieldTypeInteger",
-                        "alias": "status_code",
-                        "nullable": False,
-                    },
-                    {
-                        "name": "message",
-                        "type": "esriFieldTypeString",
-                        "alias": "message",
-                        "nullable": True,
-                        "length": 2048,
-                    },
-                ],
-                "objectIdField": "objectid",
-            }
+            queue_table_definition(self.queue_table_name)
         )
 
         if queue_table is None:
@@ -1076,54 +1387,7 @@ class _ToolBoxSetup:
 
     def _add_manifest_table(self, feature_service: ToolboxFeatureService) -> ToolboxTable:
         manifest_table = feature_service.add_table(
-            {
-                "name": self.manifest_table_name,
-                "description": "ToobBox Manifest Table",
-                "type": "Table",
-                "fields": [
-                    {
-                        "name": "objectid",
-                        "type": "esriFieldTypeOID",
-                        "alias": "objectid",
-                    },
-                    {
-                        "name": "tool_code",
-                        "type": "esriFieldTypeString",
-                        "alias": "tool_code",
-                        "length": 64,
-                        "nullable": False,
-                    },
-                    {
-                        "name": "tool_name",
-                        "type": "esriFieldTypeString",
-                        "alias": "tool_name",
-                        "length": 64,
-                        "nullable": False,
-                    },
-                    {
-                        "name": "feature_input_type",
-                        "type": "esriFieldTypeString",
-                        "alias": "feature_input_type",
-                        "length": 32,
-                        "nullable": False,
-                    },
-                    {
-                        "name": "input_layer_url",
-                        "type": "esriFieldTypeString",
-                        "alias": "input_layer_url",
-                        "length": 2048,
-                        "nullable": True,
-                    },
-                    {
-                        "name": "input_layer_globalid_field_name",
-                        "type": "esriFieldTypeString",
-                        "alias": "input_layer_globalid_field_name",
-                        "length": 255,
-                        "nullable": True,
-                    },
-                ],
-                "objectIdField": "objectid",
-            }
+            manifest_table_definition(self.manifest_table_name)
         )
 
         if manifest_table is None:
